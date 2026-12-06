@@ -1,0 +1,38 @@
+spring:
+  application:
+    name: stanforderp
+  datasource:            # runtime: restricted app role
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/stanforderp}
+    username: ${DB_APP_USER:stanford_app}
+    password: ${DB_APP_PASSWORD:change_me_local_only}
+  flyway:                # migrations: owner role, separate credentials
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/stanforderp}
+    user: ${DB_MIGRATION_USER:stanford_migrator}
+    password: ${DB_MIGRATION_PASSWORD:change_me_local_only}
+    default-schema: platform   # Flyway history table lives here; app role cannot read it
+    schemas: platform
+  jpa:
+    open-in-view: false
+    hibernate:
+      ddl-auto: validate       # never update/create in any environment
+server:
+  port: 8080
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+
+app:
+  security:
+    jwt:
+      # DEV default only. Production MUST set JWT_SECRET (32+ bytes, random).
+      secret: ${JWT_SECRET:dev-only-secret-change-me-dev-only-secret-change-me}
+      issuer: stanforderp
+      access-ttl: 15m
+      refresh-ttl: 7d
+      session-max-age: 30d

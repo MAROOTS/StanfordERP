@@ -1,0 +1,9 @@
+@import "tailwindcss";
+
+@theme {
+    --color-brand: #243b6b;
+}
+
+body {
+    @apply bg-slate-50 text-slate-900 antialiased;
+}

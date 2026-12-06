@@ -1,0 +1,4 @@
+app:
+  dev-seed:
+    admin-email: admin@stanforderp.local
+    admin-password: ChangeMe!2026
