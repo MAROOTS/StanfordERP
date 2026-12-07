@@ -13,6 +13,8 @@ import { useAuth } from '@/hooks/useAuth.js';
 import { useToast } from '@/hooks/useToast.js';
 import { listMembers, listRoles, removeMember, setMemberStatus } from '@/modules/access/accessApi.js';
 import { AddMemberModal, EditRolesModal } from '@/modules/access/MemberModals.jsx';
+import PendingInvitations from '@/modules/access/PendingInvitations.jsx';
+import { listInvitations } from '@/modules/account/accountApi.js';
 import { describeError } from '@/utils/errors.js';
 
 export default function MembersPage() {
@@ -20,6 +22,7 @@ export default function MembersPage() {
     const toast = useToast();
     const [members, setMembers] = useState([]);
     const [roles, setRoles] = useState([]);
+    const [invitations, setInvitations] = useState([]);
     const [loading, setLoading] = useState(true);
     const [error, setError] = useState(null);
     const [adding, setAdding] = useState(false);
@@ -33,11 +36,12 @@ export default function MembersPage() {
         let cancelled = false;
         setLoading(true);
         setError(null);
-        Promise.all([listMembers(), canSeeRoles ? listRoles() : Promise.resolve([])])
-            .then(([m, r]) => {
+        Promise.all([listMembers(), canSeeRoles ? listRoles() : Promise.resolve([]), listInvitations()])
+            .then(([m, r, i]) => {
                 if (cancelled) return;
                 setMembers(m);
                 setRoles(r);
+                setInvitations(i);
             })
             .catch((err) => !cancelled && setError(describeError(err)))
             .finally(() => !cancelled && setLoading(false));
@@ -51,7 +55,9 @@ export default function MembersPage() {
         setEditing(null);
         if (message) toast.success(message);
         try {
-            setMembers(await listMembers());
+            const [m, i] = await Promise.all([listMembers(), listInvitations()]);
+            setMembers(m);
+            setInvitations(i);
         } catch (err) {
             toast.error(describeError(err));
         }
@@ -145,6 +151,7 @@ export default function MembersPage() {
                 )}
             </Card>
 
+            <PendingInvitations invitations={invitations} canManage={canManage} onChanged={() => refresh()} />
             {adding && <AddMemberModal roles={roles} held={held} onClose={() => setAdding(false)} onSaved={refresh} />}
             {editing && <EditRolesModal member={editing} roles={roles} held={held} onClose={() => setEditing(null)} onSaved={refresh} />}
             {removing && (

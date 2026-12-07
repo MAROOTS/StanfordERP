@@ -29,6 +29,11 @@ public class TokenService {
         this.props = props;
     }
 
+    /** 256 bits of randomness, URL-safe. Only its hash is ever stored. */
+    public String newOpaqueToken() {
+        return newRefreshToken();
+    }
+
     public String issueAccessToken(UUID userId, UUID sessionId) {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()

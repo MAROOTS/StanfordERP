@@ -37,6 +37,7 @@ public abstract class AbstractPostgresTest {
         r.add("spring.flyway.url", PG::getJdbcUrl);
         r.add("spring.flyway.user", () -> "stanford_migrator");
         r.add("spring.flyway.password", () -> "migrator_test");
+        r.add("app.outbox.enabled", () -> "false");
     }
 
     @Autowired

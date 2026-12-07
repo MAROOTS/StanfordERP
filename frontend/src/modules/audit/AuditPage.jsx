@@ -22,6 +22,7 @@ const ENTITY_TYPES = [
     { value: 'warehouse', label: 'Warehouses' },
     { value: 'role', label: 'Roles' },
     { value: 'membership', label: 'Members' },
+    { value: 'invitation', label: 'Invitations' },
 ];
 
 function toneFor(action) {

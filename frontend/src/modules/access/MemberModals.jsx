@@ -1,10 +1,12 @@
 import { useState } from 'react';
-import { Lock } from 'lucide-react';
+import { Lock, Mail } from 'lucide-react';
 import Button from '@/components/Button.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
 import Modal from '@/components/Modal.jsx';
 import TextField from '@/components/TextField.jsx';
+import { inviteMember } from '@/modules/account/accountApi.js';
 import { addMember, setMemberRoles } from '@/modules/access/accessApi.js';
+import { ApiError } from '@/services/apiClient.js';
 import { describeError } from '@/utils/errors.js';
 
 // A role can only be granted or revoked if you hold every permission in it.
@@ -39,21 +41,36 @@ function RoleChecklist({ roles, held, selected, onChange }) {
     );
 }
 
+// Tries to add an existing account first. If there is none, offers to email an invitation instead.
 export function AddMemberModal({ roles, held, onClose, onSaved }) {
     const [email, setEmail] = useState('');
     const [selected, setSelected] = useState(new Set());
+    const [mode, setMode] = useState('add'); // 'add' | 'invite'
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
+
+    function changeEmail(value) {
+        setEmail(value);
+        setMode('add');
+        setError(null);
+    }
 
     async function onSubmit(event) {
         event.preventDefault();
         setSaving(true);
         setError(null);
+        const body = { email: email.trim(), roleIds: [...selected] };
         try {
-            await addMember({ email: email.trim(), roleIds: [...selected] });
-            onSaved('Member added');
+            if (mode === 'invite') {
+                await inviteMember(body);
+                onSaved(`Invitation sent to ${body.email}`);
+            } else {
+                await addMember(body);
+                onSaved('Member added');
+            }
         } catch (err) {
-            setError(describeError(err));
+            if (mode === 'add' && err instanceof ApiError && err.code === 'user_not_found') setMode('invite');
+            else setError(describeError(err));
         } finally {
             setSaving(false);
         }
@@ -63,17 +80,28 @@ export function AddMemberModal({ roles, held, onClose, onSaved }) {
         <Modal
             onClose={onClose}
             title="Add member"
-            description="Give an existing account access to this organization."
+            description="Give someone access to this organization."
             footer={(
                 <>
                     <Button variant="secondary" onClick={onClose}>Cancel</Button>
-                    <Button type="submit" form="add-member-form" loading={saving}>Add member</Button>
+                    <Button type="submit" form="add-member-form" loading={saving} icon={mode === 'invite' ? Mail : undefined}>
+                        {mode === 'invite' ? 'Send invitation' : 'Add member'}
+                    </Button>
                 </>
             )}
         >
             <form id="add-member-form" onSubmit={onSubmit} className="grid gap-4">
-                <TextField label="Email" type="email" required value={email} onChange={(e) => setEmail(e.target.value)}
+                <TextField label="Email" type="email" required value={email} onChange={(e) => changeEmail(e.target.value)}
                            placeholder="colleague@company.com" />
+                {mode === 'invite' && (
+                    <div className="flex gap-3 rounded-xl bg-indigo-50 p-4 text-sm text-indigo-900">
+                        <Mail size={18} className="mt-0.5 shrink-0" aria-hidden="true" />
+                        <p>
+                            There is no account for <strong>{email.trim()}</strong> yet. Send an invitation and they can create one
+                            and join with the roles below. The link works once and expires in 7 days.
+                        </p>
+                    </div>
+                )}
                 <div>
                     <p className="mb-2 text-sm font-medium text-slate-700">Roles</p>
                     <RoleChecklist roles={roles} held={held} selected={selected} onChange={setSelected} />

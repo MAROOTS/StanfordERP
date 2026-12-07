@@ -8,6 +8,9 @@ import RequirePermission from '@/components/RequirePermission.jsx';
 import AppLayout from '@/layouts/AppLayout.jsx';
 import MembersPage from '@/modules/access/MembersPage.jsx';
 import RolesPage from '@/modules/access/RolesPage.jsx';
+import AcceptInvitePage from '@/modules/account/AcceptInvitePage.jsx';
+import ForgotPasswordPage from '@/modules/account/ForgotPasswordPage.jsx';
+import ResetPasswordPage from '@/modules/account/ResetPasswordPage.jsx';
 import AuditPage from '@/modules/audit/AuditPage.jsx';
 import LoginPage from '@/modules/auth/LoginPage.jsx';
 import TenantPickerPage from '@/modules/auth/TenantPickerPage.jsx';
@@ -29,6 +32,9 @@ export default function App() {
                 <AuthProvider>
                     <Routes>
                         <Route path="/login" element={<LoginPage />} />
+                        <Route path="/forgot-password" element={<ForgotPasswordPage />} />
+                        <Route path="/reset-password" element={<ResetPasswordPage />} />
+                        <Route path="/accept-invite" element={<AcceptInvitePage />} />
 
                         <Route element={<ProtectedRoute requireTenant={false} />}>
                             <Route path="/select-tenant" element={<TenantPickerPage />} />

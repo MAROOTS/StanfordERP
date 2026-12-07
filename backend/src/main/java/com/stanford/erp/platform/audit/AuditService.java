@@ -67,6 +67,15 @@ public class AuditService {
                 toJson(summary), MDC.get(RequestIdFilter.MDC_KEY), source, ip, userAgent);
     }
 
+    /** Convenience for flat detail maps: details("email", e, "roles", r). */
+    public static Map<String, Object> details(Object... keyValues) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        for (int i = 0; i < keyValues.length; i += 2) {
+            m.put((String) keyValues[i], keyValues[i + 1]);
+        }
+        return m;
+    }
+
     private String toJson(Map<String, Object> summary) {
         try {
             return mapper.writeValueAsString(summary == null ? Map.of() : summary);

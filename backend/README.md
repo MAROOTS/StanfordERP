@@ -1,0 +1,10 @@
+# StanfordERP
+Invitations, password reset and the transactional outbox with an email worker.
+How it works:
+        Outbox: emails are written to platform.outbox_events in the same transaction as the change that triggers them. A worker claims due rows with FOR UPDATE SKIP LOCKED and a 2-minute lease, sends them, and marks them SENT. Failures retry with backoff (30s, 60s, 120s and so on, up to 1 hour). After 6 attempts the row is DEAD.
+        Delivery guarantee: delivery is at least once, so an email can rarely arrive twice. After a successful send the payload is replaced with {"redacted": true}, so reset and invitation links don't sit in the database.
+        Invitation links: the secret is in the URL fragment (/accept-invite#token=…). Fragments are never sent to servers or in Referer headers, and the page strips it from the address bar after reading it. Tokens are 256-bit random values stored only as SHA-256 hashes.
+        Accepting an invitation: the person has no session yet, so RLS needs one narrow exception. A SELECT-only policy lets a session that presents the token hash (app.invite_token_hash) see that single row. After lookup, a second transaction switches to the invitation's tenant to create the account, membership, roles and audit event. It re-locks and re-checks the invitation first, which makes a double-submit or race harmless.
+        Password reset: the request endpoint always answers 202, whether or not the email exists. Tokens last 1 hour and work once. A new request invalidates older links. A confirmed reset also clears lockout and revokes every session and refresh token for that user.
+        Password policy: at least 12 characters, at most 72 bytes (bcrypt ignores the rest), not the email, not a repeated character, not a common password.
+        Mail: SMTP, with Mailpit in Docker for development. Sent emails show up at http://localhost:8025.
