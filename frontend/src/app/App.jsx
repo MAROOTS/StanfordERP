@@ -1,58 +1,52 @@
 import { BrowserRouter, Route, Routes } from 'react-router-dom';
+import { ToastProvider } from '@/contexts/ToastContext.jsx';
 import { AuthProvider } from '@/contexts/AuthContext.jsx';
-import ProtectedRoute from '@/components/ProtectedRoute.jsx';
 import Card from '@/components/Card.jsx';
+import EmptyState from '@/components/EmptyState.jsx';
+import ProtectedRoute from '@/components/ProtectedRoute.jsx';
 import RequirePermission from '@/components/RequirePermission.jsx';
 import AppLayout from '@/layouts/AppLayout.jsx';
+import MembersPage from '@/modules/access/MembersPage.jsx';
+import RolesPage from '@/modules/access/RolesPage.jsx';
+import AuditPage from '@/modules/audit/AuditPage.jsx';
 import LoginPage from '@/modules/auth/LoginPage.jsx';
 import TenantPickerPage from '@/modules/auth/TenantPickerPage.jsx';
 import DashboardPage from '@/modules/dashboard/DashboardPage.jsx';
-import AuditPage from '@/modules/audit/AuditPage.jsx';
 import CompaniesPage from '@/modules/organization/CompaniesPage.jsx';
 
 function NotFound() {
-    return (
-        <Card>
-            <h2 className="text-lg font-semibold">Page not found</h2>
-        </Card>
-    );
+    return <Card><EmptyState title="Page not found" description="The page you are looking for does not exist." /></Card>;
+}
+
+function guarded(permission, element) {
+    return <RequirePermission permission={permission}>{element}</RequirePermission>;
 }
 
 export default function App() {
     return (
         <BrowserRouter>
-            <AuthProvider>
-                <Routes>
-                    <Route path="/login" element={<LoginPage />} />
+            <ToastProvider>
+                <AuthProvider>
+                    <Routes>
+                        <Route path="/login" element={<LoginPage />} />
 
-                    <Route element={<ProtectedRoute requireTenant={false} />}>
-                        <Route path="/select-tenant" element={<TenantPickerPage />} />
-                    </Route>
-
-                    <Route element={<ProtectedRoute />}>
-                        <Route element={<AppLayout />}>
-                            <Route index element={<DashboardPage />} />
-                            <Route
-                                path="companies"
-                                element={
-                                    <RequirePermission permission="organization.company.read">
-                                        <CompaniesPage />
-                                    </RequirePermission>
-                                }
-                            />
-                            <Route
-                                path="audit"
-                                element={
-                                    <RequirePermission permission="platform.audit.read">
-                                        <AuditPage />
-                                    </RequirePermission>
-                                }
-                            />
-                            <Route path="*" element={<NotFound />} />
+                        <Route element={<ProtectedRoute requireTenant={false} />}>
+                            <Route path="/select-tenant" element={<TenantPickerPage />} />
                         </Route>
-                    </Route>
-                </Routes>
-            </AuthProvider>
+
+                        <Route element={<ProtectedRoute />}>
+                            <Route element={<AppLayout />}>
+                                <Route index element={<DashboardPage />} />
+                                <Route path="companies" element={guarded('organization.company.read', <CompaniesPage />)} />
+                                <Route path="members" element={guarded('identity.member.read', <MembersPage />)} />
+                                <Route path="roles" element={guarded('identity.role.read', <RolesPage />)} />
+                                <Route path="audit" element={guarded('platform.audit.read', <AuditPage />)} />
+                                <Route path="*" element={<NotFound />} />
+                            </Route>
+                        </Route>
+                    </Routes>
+                </AuthProvider>
+            </ToastProvider>
         </BrowserRouter>
     );
 }

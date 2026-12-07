@@ -1,8 +1,13 @@
 import { Fragment, useEffect, useState } from 'react';
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronLeft, ChevronRight, ScrollText } from 'lucide-react';
+import Avatar from '@/components/Avatar.jsx';
+import Badge from '@/components/Badge.jsx';
 import Button from '@/components/Button.jsx';
 import Card from '@/components/Card.jsx';
+import EmptyState from '@/components/EmptyState.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
+import PageHeader from '@/components/PageHeader.jsx';
+import Skeleton from '@/components/Skeleton.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
 import { listAuditEvents } from '@/modules/audit/auditApi.js';
 import { describeError } from '@/utils/errors.js';
@@ -15,7 +20,16 @@ const ENTITY_TYPES = [
     { value: 'department', label: 'Departments' },
     { value: 'cost_center', label: 'Cost centres' },
     { value: 'warehouse', label: 'Warehouses' },
+    { value: 'role', label: 'Roles' },
+    { value: 'membership', label: 'Members' },
 ];
+
+function toneFor(action) {
+    if (/(created|added|reactivated)$/.test(action)) return 'emerald';
+    if (/(removed|deleted)$/.test(action)) return 'rose';
+    if (/suspended$/.test(action)) return 'amber';
+    return 'indigo';
+}
 
 export default function AuditPage() {
     const { tenantId } = useAuth();
@@ -45,71 +59,78 @@ export default function AuditPage() {
         setOpenId(null);
     }
 
-    return (
-        <div className="grid gap-4">
-            <div className="flex flex-wrap items-center gap-3">
-                <h2 className="text-xl font-semibold">Audit trail</h2>
-                <div className="flex-1" />
-                <select
-                    aria-label="Filter by record type"
-                    value={entityType}
-                    onChange={(e) => changeFilter(e.target.value)}
-                    className="rounded-md border border-slate-300 bg-white px-2 py-1.5 text-sm"
-                >
-                    {ENTITY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
-                </select>
-            </div>
+    const filter = (
+        <select
+            aria-label="Filter by record type"
+            value={entityType}
+            onChange={(e) => changeFilter(e.target.value)}
+            className="rounded-lg border border-slate-200 bg-white px-3 py-2 text-sm shadow-sm outline-none focus:border-indigo-500 focus:ring-4 focus:ring-indigo-500/10"
+        >
+            {ENTITY_TYPES.map((t) => <option key={t.value} value={t.value}>{t.label}</option>)}
+        </select>
+    );
 
-            <Card className="overflow-x-auto">
-                {loading && <p className="text-slate-500">Loading…</p>}
-                <ErrorText>{error}</ErrorText>
-                {!loading && !error && data.items.length === 0 && <p className="text-slate-500">No events yet.</p>}
+    return (
+        <div>
+            <PageHeader title="Audit trail" description="An append-only record of who changed what, and when." actions={filter} />
+
+            <Card className="overflow-hidden">
+                {loading && <Skeleton />}
+                {error && <div className="p-5"><ErrorText>{error}</ErrorText></div>}
+                {!loading && !error && data.items.length === 0 && (
+                    <EmptyState icon={ScrollText} title="No events yet" description="Changes to your organization will be recorded here." />
+                )}
                 {data.items.length > 0 && (
-                    <table className="w-full text-left text-sm">
-                        <thead className="text-slate-500">
-                        <tr>
-                            {['When', 'Action', 'Record', 'By', 'Request', ''].map((h) => (
-                                <th key={h} className="border-b border-slate-200 px-3 py-2 font-semibold">{h}</th>
-                            ))}
-                        </tr>
-                        </thead>
-                        <tbody>
-                        {data.items.map((e) => (
-                            <Fragment key={e.id}>
-                                <tr className="border-b border-slate-100">
-                                    <td className="whitespace-nowrap px-3 py-2">{new Date(e.createdAt).toLocaleString()}</td>
-                                    <td className="px-3 py-2">
-                                        <span className="rounded bg-slate-100 px-1.5 py-0.5 font-mono text-xs">{e.action}</span>
-                                    </td>
-                                    <td className="px-3 py-2">{e.entityType}</td>
-                                    <td className="px-3 py-2">{e.actorName ?? e.actorEmail ?? 'System'}</td>
-                                    <td className="px-3 py-2 font-mono text-xs text-slate-500">{e.requestId?.slice(0, 8)}</td>
-                                    <td className="px-3 py-2 text-right">
-                                        <Button variant="ghost" onClick={() => setOpenId(openId === e.id ? null : e.id)}>
-                                            {openId === e.id ? 'Hide' : 'Details'}
-                                        </Button>
-                                    </td>
-                                </tr>
-                                {openId === e.id && (
-                                    <tr className="border-b border-slate-100 bg-slate-50">
-                                        <td colSpan={6} className="px-3 py-2">
-                                            <pre className="overflow-x-auto text-xs">{JSON.stringify(e.summary, null, 2)}</pre>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead className="bg-slate-50/70 text-xs uppercase tracking-wider text-slate-500">
+                            <tr>
+                                {['When', 'Action', 'By', 'Request', ''].map((h) => <th key={h} className="px-5 py-3 font-semibold">{h}</th>)}
+                            </tr>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                            {data.items.map((e) => (
+                                <Fragment key={e.id}>
+                                    <tr className="transition hover:bg-slate-50/60">
+                                        <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">{new Date(e.createdAt).toLocaleString()}</td>
+                                        <td className="px-5 py-3.5"><Badge tone={toneFor(e.action)}>{e.action}</Badge></td>
+                                        <td className="px-5 py-3.5">
+                                            {e.actorName || e.actorEmail ? (
+                                                <span className="flex items-center gap-2">
+                            <Avatar name={e.actorName ?? e.actorEmail} size={24} />
+                                                    {e.actorName ?? e.actorEmail}
+                          </span>
+                                            ) : 'System'}
+                                        </td>
+                                        <td className="px-5 py-3.5 font-mono text-xs text-slate-400">{e.requestId?.slice(0, 8)}</td>
+                                        <td className="px-5 py-3.5 text-right">
+                                            <Button variant="ghost" size="sm" onClick={() => setOpenId(openId === e.id ? null : e.id)}>
+                                                Details
+                                                <ChevronDown size={14} className={`transition ${openId === e.id ? 'rotate-180' : ''}`} aria-hidden="true" />
+                                            </Button>
                                         </td>
                                     </tr>
-                                )}
-                            </Fragment>
-                        ))}
-                        </tbody>
-                    </table>
+                                    {openId === e.id && (
+                                        <tr>
+                                            <td colSpan={5} className="bg-slate-50 px-5 py-3">
+                          <pre className="overflow-x-auto rounded-lg bg-slate-900 p-4 text-xs leading-relaxed text-slate-100">
+                            {JSON.stringify(e.summary, null, 2)}
+                          </pre>
+                                            </td>
+                                        </tr>
+                                    )}
+                                </Fragment>
+                            ))}
+                            </tbody>
+                        </table>
+                    </div>
                 )}
             </Card>
 
-            <div className="flex items-center justify-end gap-2">
-                <span className="text-sm text-slate-500">Page {page + 1}</span>
-                <Button variant="secondary" disabled={page === 0 || loading} onClick={() => setPage((p) => p - 1)}>
-                    <ChevronLeft size={14} aria-hidden="true" /> Newer
-                </Button>
-                <Button variant="secondary" disabled={!data.hasMore || loading} onClick={() => setPage((p) => p + 1)}>
+            <div className="mt-4 flex items-center justify-end gap-2">
+                <span className="mr-2 text-sm text-slate-500">Page {page + 1}</span>
+                <Button variant="secondary" size="sm" icon={ChevronLeft} disabled={page === 0 || loading} onClick={() => setPage((p) => p - 1)}>Newer</Button>
+                <Button variant="secondary" size="sm" disabled={!data.hasMore || loading} onClick={() => setPage((p) => p + 1)}>
                     Older <ChevronRight size={14} aria-hidden="true" />
                 </Button>
             </div>

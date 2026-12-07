@@ -1,9 +1,30 @@
-import { Building2, LayoutDashboard, ScrollText } from 'lucide-react';
+import { Building2, LayoutDashboard, ScrollText, ShieldCheck, Users } from 'lucide-react';
 
-// A nav item with a `permission` is only shown to users who hold it. Hiding is a courtesy:
+// An item with a `permission` is only shown to users who hold it. Hiding is a courtesy:
 // the API enforces every permission regardless.
-export const NAV_ITEMS = [
-    { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true },
-    { to: '/companies', label: 'Companies', icon: Building2, permission: 'organization.company.read' },
-    { to: '/audit', label: 'Audit trail', icon: ScrollText, permission: 'platform.audit.read' },
+export const NAV_GROUPS = [
+    {
+        label: 'Workspace',
+        items: [
+            { to: '/', label: 'Dashboard', icon: LayoutDashboard, end: true, description: 'Your organization at a glance' },
+        ],
+    },
+    {
+        label: 'Organization',
+        items: [
+            { to: '/companies', label: 'Companies', icon: Building2, permission: 'organization.company.read',
+                description: 'Legal entities, branches and warehouses' },
+        ],
+    },
+    {
+        label: 'Administration',
+        items: [
+            { to: '/members', label: 'Members', icon: Users, permission: 'identity.member.read',
+                description: 'Who can sign in to this organization' },
+            { to: '/roles', label: 'Roles & access', icon: ShieldCheck, permission: 'identity.role.read',
+                description: 'What each role is allowed to do' },
+            { to: '/audit', label: 'Audit trail', icon: ScrollText, permission: 'platform.audit.read',
+                description: 'A record of every change' },
+        ],
+    },
 ];

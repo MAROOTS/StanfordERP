@@ -1,7 +1,7 @@
 package com.stanford.erp.platform.tenancy;
 
+import com.stanford.erp.platform.web.BusinessRuleException;
 import org.springframework.http.HttpStatus;
-import org.springframework.web.server.ResponseStatusException;
 
 import java.util.function.Supplier;
 
@@ -53,7 +53,7 @@ public final class ContextHolder {
     public static RequestContext requireTenant() {
         RequestContext ctx = CTX.get();
         if (ctx == null || ctx.tenantId() == null) {
-            throw new ResponseStatusException(HttpStatus.BAD_REQUEST, "tenant_required");
+            throw new BusinessRuleException(HttpStatus.BAD_REQUEST, "tenant_required");
         }
         return ctx;
     }

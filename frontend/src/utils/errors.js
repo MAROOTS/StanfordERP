@@ -1,15 +1,30 @@
 import { ApiError } from '@/services/apiClient.js';
 
+// Business rules the API reports with a stable code. These take priority over the status text.
+const CODE_MESSAGES = {
+    last_admin: 'That would leave the organization without an administrator. Assign the access to someone else first.',
+    system_role: 'System roles are managed by the platform and cannot be changed.',
+    role_in_use: 'That role is still assigned to members. Remove it from them first.',
+    user_not_found: 'No active account exists with that email. Invitations for new users are coming soon.',
+    already_member: 'That person is already a member of this organization.',
+    cannot_grant: 'You can only grant permissions that you hold yourself.',
+    cannot_manage: 'You cannot change a member who holds more access than you do.',
+    unknown_permission: 'One of the selected permissions does not exist.',
+    unknown_role: 'One of the selected roles does not exist.',
+    duplicate: 'A record with that name or code already exists.',
+};
+
 export function describeError(err) {
     if (!(err instanceof ApiError)) {
         return 'Cannot reach the server. Check your connection and try again.';
     }
+    if (err.code && CODE_MESSAGES[err.code]) return CODE_MESSAGES[err.code];
     switch (err.status) {
         case 400: return 'Some fields are invalid. Please check them and try again.';
         case 401: return 'Your session has expired. Please sign in again.';
         case 403: return 'You do not have permission to do that.';
         case 404: return 'That record was not found.';
-        case 409: return 'A record with that code already exists.';
+        case 409: return 'That conflicts with an existing record.';
         case 422: return 'A referenced record is invalid.';
         default: return 'Something went wrong. Please try again.';
     }

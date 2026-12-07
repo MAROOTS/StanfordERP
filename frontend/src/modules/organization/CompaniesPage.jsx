@@ -1,9 +1,16 @@
 import { useEffect, useState } from 'react';
+import { Building2, Plus } from 'lucide-react';
+import Badge from '@/components/Badge.jsx';
 import Button from '@/components/Button.jsx';
 import Card from '@/components/Card.jsx';
+import EmptyState from '@/components/EmptyState.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
+import Modal from '@/components/Modal.jsx';
+import PageHeader from '@/components/PageHeader.jsx';
+import Skeleton from '@/components/Skeleton.jsx';
 import TextField from '@/components/TextField.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
+import { useToast } from '@/hooks/useToast.js';
 import { createCompany, listCompanies } from '@/modules/organization/organizationApi.js';
 import { describeError } from '@/utils/errors.js';
 
@@ -12,12 +19,15 @@ const EMPTY_FORM = { code: '', name: '', legalName: '', baseCurrency: 'KES', cou
 
 export default function CompaniesPage() {
     const { tenantId, can } = useAuth();
+    const toast = useToast();
     const [companies, setCompanies] = useState([]);
     const [loading, setLoading] = useState(true);
     const [loadError, setLoadError] = useState(null);
+    const [adding, setAdding] = useState(false);
     const [form, setForm] = useState(EMPTY_FORM);
     const [formError, setFormError] = useState(null);
     const [saving, setSaving] = useState(false);
+    const canManage = can('organization.company.manage');
 
     // Reload whenever the organization changes; ignore answers that arrive after the user moved on.
     useEffect(() => {
@@ -37,6 +47,12 @@ export default function CompaniesPage() {
         setForm((f) => ({ ...f, [field]: value }));
     }
 
+    function openForm() {
+        setForm(EMPTY_FORM);
+        setFormError(null);
+        setAdding(true);
+    }
+
     async function onSubmit(event) {
         event.preventDefault();
         setFormError(null);
@@ -49,7 +65,8 @@ export default function CompaniesPage() {
                 legalName: form.legalName.trim() || null,
             });
             setCompanies((rows) => [...rows, created].sort((a, b) => a.code.localeCompare(b.code)));
-            setForm(EMPTY_FORM);
+            setAdding(false);
+            toast.success(`${created.name} was added`);
         } catch (err) {
             setFormError(describeError(err));
         } finally {
@@ -57,61 +74,87 @@ export default function CompaniesPage() {
         }
     }
 
-    return (
-        <div className="grid gap-4">
-            <h2 className="text-xl font-semibold">Companies</h2>
+    const addButton = canManage && <Button icon={Plus} onClick={openForm}>Add company</Button>;
 
-            <Card className="overflow-x-auto">
-                {loading && <p className="text-slate-500">Loading…</p>}
-                <ErrorText>{loadError}</ErrorText>
-                {!loading && !loadError && companies.length === 0 && <p className="text-slate-500">No companies yet.</p>}
+    return (
+        <div>
+            <PageHeader title="Companies" description="The legal entities that own your accounting records." actions={addButton} />
+
+            <Card className="overflow-hidden">
+                {loading && <Skeleton />}
+                {loadError && <div className="p-5"><ErrorText>{loadError}</ErrorText></div>}
+                {!loading && !loadError && companies.length === 0 && (
+                    <EmptyState icon={Building2} title="No companies yet"
+                                description="Add your first company to start organizing branches, warehouses and books."
+                                action={addButton} />
+                )}
                 {companies.length > 0 && (
-                    <table className="w-full text-left text-sm">
-                        <thead className="text-slate-500">
-                        <tr>
-                            {['Code', 'Name', 'Currency', 'Country', 'Timezone', 'Status'].map((h) => (
-                                <th key={h} className="border-b border-slate-200 px-3 py-2 font-semibold">{h}</th>
-                            ))}
-                        </tr>
-                        </thead>
-                        <tbody>
-                        {companies.map((c) => (
-                            <tr key={c.id} className="border-b border-slate-100 last:border-0">
-                                <td className="px-3 py-2 font-medium">{c.code}</td>
-                                <td className="px-3 py-2">{c.name}</td>
-                                <td className="px-3 py-2">{c.baseCurrency}</td>
-                                <td className="px-3 py-2">{c.countryCode}</td>
-                                <td className="px-3 py-2">{c.timezone}</td>
-                                <td className="px-3 py-2">{c.status}</td>
+                    <div className="overflow-x-auto">
+                        <table className="w-full text-left text-sm">
+                            <thead className="bg-slate-50/70 text-xs uppercase tracking-wider text-slate-500">
+                            <tr>
+                                {['Company', 'Currency', 'Country', 'Timezone', 'Status'].map((h) => (
+                                    <th key={h} className="px-5 py-3 font-semibold">{h}</th>
+                                ))}
                             </tr>
-                        ))}
-                        </tbody>
-                    </table>
+                            </thead>
+                            <tbody className="divide-y divide-slate-100">
+                            {companies.map((c) => (
+                                <tr key={c.id} className="transition hover:bg-slate-50/60">
+                                    <td className="px-5 py-3.5">
+                                        <div className="flex items-center gap-3">
+                        <span className="grid size-9 place-items-center rounded-lg bg-indigo-50 font-mono text-xs font-semibold text-indigo-700">
+                          {c.code.slice(0, 3)}
+                        </span>
+                                            <div>
+                                                <p className="font-medium text-slate-900">{c.name}</p>
+                                                <p className="text-xs text-slate-500">{c.legalName ?? c.code}</p>
+                                            </div>
+                                        </div>
+                                    </td>
+                                    <td className="px-5 py-3.5">{c.baseCurrency}</td>
+                                    <td className="px-5 py-3.5">{c.countryCode}</td>
+                                    <td className="px-5 py-3.5 text-slate-600">{c.timezone}</td>
+                                    <td className="px-5 py-3.5">
+                                        <Badge tone={c.status === 'ACTIVE' ? 'emerald' : 'slate'}>{c.status === 'ACTIVE' ? 'Active' : 'Archived'}</Badge>
+                                    </td>
+                                </tr>
+                            ))}
+                            </tbody>
+                        </table>
+                    </div>
                 )}
             </Card>
 
-            {can('organization.company.manage') && (
-                <Card>
-                    <form onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-                        <h3 className="font-semibold sm:col-span-2 lg:col-span-3">Add company</h3>
+            {adding && (
+                <Modal
+                    size="lg"
+                    onClose={() => setAdding(false)}
+                    title="Add company"
+                    description="A legal entity with its own base currency and fiscal settings."
+                    footer={(
+                        <>
+                            <Button variant="secondary" onClick={() => setAdding(false)}>Cancel</Button>
+                            <Button type="submit" form="company-form" loading={saving}>Add company</Button>
+                        </>
+                    )}
+                >
+                    <form id="company-form" onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
                         <TextField label="Code" required maxLength={32} pattern="[A-Za-z0-9_\-]+" value={form.code}
-                                   onChange={(e) => update('code', e.target.value)} />
+                                   hint="Letters, numbers, dashes. Shown in documents." onChange={(e) => update('code', e.target.value)} />
                         <TextField label="Name" required maxLength={200} value={form.name}
                                    onChange={(e) => update('name', e.target.value)} />
-                        <TextField label="Legal name" maxLength={300} value={form.legalName}
+                        <TextField label="Legal name" maxLength={300} value={form.legalName} className="sm:col-span-2"
                                    onChange={(e) => update('legalName', e.target.value)} />
                         <TextField label="Currency" required pattern="[A-Z]{3}" maxLength={3} value={form.baseCurrency}
                                    onChange={(e) => update('baseCurrency', e.target.value.toUpperCase())} />
                         <TextField label="Country" required pattern="[A-Z]{2}" maxLength={2} value={form.countryCode}
                                    onChange={(e) => update('countryCode', e.target.value.toUpperCase())} />
-                        <TextField label="Timezone" required maxLength={64} value={form.timezone}
+                        <TextField label="Timezone" required maxLength={64} value={form.timezone} className="sm:col-span-2"
                                    onChange={(e) => update('timezone', e.target.value)} />
-                        <ErrorText className="sm:col-span-2 lg:col-span-3">{formError}</ErrorText>
-                        <div className="sm:col-span-2 lg:col-span-3">
-                            <Button type="submit" disabled={saving}>{saving ? 'Saving…' : 'Add company'}</Button>
-                        </div>
+                        <ErrorText className="sm:col-span-2">{formError}</ErrorText>
                     </form>
-                </Card>
+                </Modal>
             )}
         </div>
     );

@@ -3,8 +3,8 @@ package com.stanford.erp.identity;
 import com.stanford.erp.platform.tenancy.ContextHolder;
 import com.stanford.erp.platform.tenancy.RequestContext;
 import java.util.UUID;
-import org.slf4j.Logger;
-import org.slf4j.LoggerFactory;
+
+import lombok.extern.slf4j.Slf4j;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.boot.ApplicationArguments;
 import org.springframework.boot.ApplicationRunner;
@@ -15,11 +15,10 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.support.TransactionTemplate;
 
 /** Local development only. Active with SPRING_PROFILES_ACTIVE=dev. Safe to run on every startup. */
+@Slf4j
 @Component
 @Profile("dev")
 public class DevDataSeeder implements ApplicationRunner {
-
-    private static final Logger log = LoggerFactory.getLogger(DevDataSeeder.class);
 
     private record Ids(UUID tenantId, UUID userId) {}
 
@@ -52,6 +51,11 @@ public class DevDataSeeder implements ApplicationRunner {
                     values (?, 'Demo Admin', ?, now())
                     on conflict (lower(email)) do nothing
                     """, email, encoder.encode(password));
+            jdbc.update("""
+                    insert into identity.users (email, display_name, password_hash, email_verified_at)
+                    values ('member@stanforderp.local', 'Demo Member', ?, now())
+                    on conflict (lower(email)) do nothing
+                    """, encoder.encode(password));
             UUID userId = jdbc.queryForObject(
                     "select id from identity.users where lower(email) = lower(?)", UUID.class, email);
             return new Ids(tenantId, userId);

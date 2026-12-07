@@ -12,6 +12,11 @@ import org.springframework.web.bind.annotation.RestControllerAdvice;
 @RestControllerAdvice
 public class ApiExceptionHandler {
 
+    @ExceptionHandler(BusinessRuleException.class)
+    ResponseEntity<Map<String, String>> business(BusinessRuleException e) {
+        return ResponseEntity.status(e.status()).body(Map.of("error", e.code()));
+    }
+
     @ExceptionHandler(AccessDeniedException.class)
     ResponseEntity<Map<String, String>> forbidden() {
         return ResponseEntity.status(HttpStatus.FORBIDDEN).body(Map.of("error", "forbidden"));

@@ -1,3 +1,3 @@
 export default function Card({ className = '', ...props }) {
-    return <div className={`rounded-xl border border-slate-200 bg-white p-5 ${className}`} {...props} />;
+    return <div className={`rounded-2xl border border-slate-200/70 bg-white shadow-sm ${className}`} {...props} />;
 }
