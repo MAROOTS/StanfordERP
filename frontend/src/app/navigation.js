@@ -1,4 +1,4 @@
-import { Building2, LayoutDashboard, ScrollText, ShieldCheck, Users } from 'lucide-react';
+import { Building2, Globe, LayoutDashboard, ScrollText, ShieldCheck, Users } from 'lucide-react';
 
 // An item with a `permission` is only shown to users who hold it. Hiding is a courtesy:
 // the API enforces every permission regardless.
@@ -27,4 +27,17 @@ export const NAV_GROUPS = [
                 description: 'A record of every change' },
         ],
     },
+    {
+        label: 'Platform',
+        items: [
+            { to: '/platform/tenants', label: 'Organizations', icon: Globe, operatorOnly: true,
+                description: 'Provision and manage customer organizations' },
+        ],
+    },
 ];
+
+// One rule for the sidebar and the dashboard tiles.
+export function isVisible(item, { can, user }) {
+    if (item.operatorOnly) return Boolean(user?.platformOperator);
+    return !item.permission || can(item.permission);
+}

@@ -21,9 +21,10 @@ async function loadSession() {
     tokenStore.setTenant(tenantId);
 
     const permissions = tenantId ? await loadPermissions() : [];
+    const platform = await api('/platform/status', { tenant: false });
     return {
         status: 'authenticated',
-        user: { id: me.id, email: me.email, displayName: me.displayName },
+        user: { id: me.id, email: me.email, displayName: me.displayName, platformOperator: platform.operator },
         memberships: me.memberships,
         tenantId,
         permissions,

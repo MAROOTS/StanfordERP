@@ -235,6 +235,11 @@ public class AccessRepository {
                 });
     }
 
+    public UUID insertSystemRole(UUID tenantId, String name, String description) {
+        return jdbc.queryForObject("insert into identity.roles (tenant_id, name, description, is_system) "
+                + "values (?, ?, ?, true) returning id", UUID.class, tenantId, name, description);
+    }
+
     public Set<String> permissionsOfMembership(UUID tenantId, UUID membershipId) {
         return new TreeSet<>(jdbc.queryForList("""
                 select distinct rp.permission_code

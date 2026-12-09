@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Building2, Plus } from 'lucide-react';
 import Badge from '@/components/Badge.jsx';
 import Button from '@/components/Button.jsx';
@@ -107,7 +108,7 @@ export default function CompaniesPage() {
                           {c.code.slice(0, 3)}
                         </span>
                                             <div>
-                                                <p className="font-medium text-slate-900">{c.name}</p>
+                                                <Link to={`/companies/${c.id}`} className="font-medium text-slate-900 hover:text-indigo-600">{c.name}</Link>
                                                 <p className="text-xs text-slate-500">{c.legalName ?? c.code}</p>
                                             </div>
                                         </div>

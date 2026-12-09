@@ -23,6 +23,7 @@ const ENTITY_TYPES = [
     { value: 'role', label: 'Roles' },
     { value: 'membership', label: 'Members' },
     { value: 'invitation', label: 'Invitations' },
+    { value: 'tenant', label: 'Organization' },
 ];
 
 function toneFor(action) {

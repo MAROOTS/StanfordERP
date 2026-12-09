@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
 import { Building2, ChevronsUpDown, LogOut, Menu } from 'lucide-react';
-import { NAV_GROUPS } from '@/app/navigation.js';
+import { NAV_GROUPS, isVisible } from '@/app/navigation.js';
 import Avatar from '@/components/Avatar.jsx';
 import Logo from '@/components/Logo.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
@@ -20,7 +20,7 @@ export default function AppLayout() {
     const [navOpen, setNavOpen] = useState(false);
 
     const groups = NAV_GROUPS
-        .map((group) => ({ ...group, items: group.items.filter((item) => !item.permission || can(item.permission)) }))
+        .map((group) => ({ ...group, items: group.items.filter((item) => isVisible(item, { can, user })) }))
         .filter((group) => group.items.length > 0);
 
     async function onTenantChange(event) {
@@ -81,6 +81,7 @@ export default function AppLayout() {
                             className="rounded-md p-1.5 text-slate-600 hover:bg-slate-100 md:hidden">
                         <Menu size={20} />
                     </button>
+                    {memberships.length > 0 && (
                     <label className="relative flex items-center">
                         <Building2 size={16} className="pointer-events-none absolute left-3 text-slate-400" aria-hidden="true" />
                         <span className="sr-only">Organization</span>
@@ -95,6 +96,7 @@ export default function AppLayout() {
                         </select>
                         <ChevronsUpDown size={14} className="pointer-events-none absolute right-3 text-slate-400" aria-hidden="true" />
                     </label>
+                    )}
                 </header>
                 <main className="mx-auto w-full max-w-6xl flex-1 px-4 py-8 sm:px-8">
                     <Outlet />

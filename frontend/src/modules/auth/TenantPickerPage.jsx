@@ -10,7 +10,7 @@ import { useAuth } from '@/hooks/useAuth.js';
 import { describeError } from '@/utils/errors.js';
 
 export default function TenantPickerPage() {
-    const { memberships, tenantId, selectTenant, logout } = useAuth();
+    const { memberships, tenantId, selectTenant, logout, user } = useAuth();
     const navigate = useNavigate();
     const [error, setError] = useState(null);
 
@@ -52,6 +52,11 @@ export default function TenantPickerPage() {
                             </button>
                         ))}
                     </div>
+                    {user.platformOperator && (
+                        <Button variant="secondary" block className="mt-4" onClick={() => navigate('/platform/tenants')}>
+                            Open the platform console
+                        </Button>
+                    )}
                     <ErrorText className="mt-4">{error}</ErrorText>
                     <Button variant="ghost" className="mt-4" onClick={logout}>Sign out</Button>
                 </Card>

@@ -10,6 +10,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.postgresql.util.PSQLException;
 import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.jdbc.datasource.DriverManagerDataSource;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
 import org.springframework.transaction.support.TransactionTemplate;
@@ -38,6 +39,7 @@ public abstract class AbstractPostgresTest {
         r.add("spring.flyway.user", () -> "stanford_migrator");
         r.add("spring.flyway.password", () -> "migrator_test");
         r.add("app.outbox.enabled", () -> "false");
+        r.add("app.rate-limit.enabled", () -> "false");
     }
 
     @Autowired
@@ -50,6 +52,12 @@ public abstract class AbstractPostgresTest {
     protected <T> T asContext(UUID userId, UUID tenantId, Supplier<T> work) {
         return ContextHolder.callWith(new RequestContext(userId, tenantId, null),
                 () -> txTemplate.execute(status -> work.get()));
+    }
+
+    /** A database administrator promotes an operator. The application role itself cannot do this. */
+    protected void makePlatformOperator(UUID userId) {
+        new JdbcTemplate(new DriverManagerDataSource(PG.getJdbcUrl(), "stanford_admin", "admin_test"))
+                .update("update identity.users set platform_operator = true where id = ?", userId);
     }
 
     /** Gives an existing member of the tenant a new role holding exactly these permissions. */

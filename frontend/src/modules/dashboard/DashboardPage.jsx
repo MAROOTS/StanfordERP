@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { ArrowUpRight, Building2, KeyRound, Users } from 'lucide-react';
-import { NAV_GROUPS } from '@/app/navigation.js';
+import { NAV_GROUPS, isVisible } from '@/app/navigation.js';
 import Card from '@/components/Card.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
 import { listMembers } from '@/modules/access/accessApi.js';
@@ -52,7 +52,7 @@ export default function DashboardPage() {
     }, [tenantId, can]);
 
     const tiles = NAV_GROUPS.flatMap((g) => g.items)
-        .filter((item) => item.to !== '/' && (!item.permission || can(item.permission)));
+        .filter((item) => item.to !== '/' && isVisible(item, { can, user }));
 
     return (
         <div className="grid gap-8">

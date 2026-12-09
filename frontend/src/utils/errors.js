@@ -10,6 +10,7 @@ const CODE_MESSAGES = {
     weak_password: 'Choose a stronger password: at least 12 characters, not your email, and not easy to guess.',
     already_registered: 'That email already has an account. Use Add member instead.',
     already_invited: 'That email already has a pending invitation. Resend or revoke it below.',
+    rate_limited: 'Too many attempts. Please wait a minute and try again.',
     already_member: 'That person is already a member of this organization.',
     cannot_grant: 'You can only grant permissions that you hold yourself.',
     cannot_manage: 'You cannot change a member who holds more access than you do.',
@@ -28,6 +29,7 @@ export function describeError(err) {
         case 401: return 'Your session has expired. Please sign in again.';
         case 403: return 'You do not have permission to do that.';
         case 404: return 'That record was not found.';
+        case 429: return 'Too many attempts. Please wait a minute and try again.';
         case 409: return 'That conflicts with an existing record.';
         case 422: return 'A referenced record is invalid.';
         default: return 'Something went wrong. Please try again.';

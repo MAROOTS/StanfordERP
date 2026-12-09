@@ -1,32 +1,31 @@
 name: CI
-
 on:
-  push:
-    branches: [main]
   pull_request:
+  push:
+    branches: [master]
+
+permissions:
+  contents: read
 
 jobs:
   backend:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-latest        # Docker is available: Testcontainers starts a real PostgreSQL
+    defaults: { run: { working-directory: backend } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-java@v4
-        with:
-          distribution: temurin
-          java-version: '21'
-          cache: maven
+        with: { distribution: temurin, java-version: '21', cache: maven }
       - run: mvn -B verify
-        working-directory: backend
 
   frontend:
     runs-on: ubuntu-latest
+    defaults: { run: { working-directory: frontend } }
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
-        with:
-          node-version: 22
-      - run: npm install
-        working-directory: frontend
+        with: { node-version: '20', cache: npm, cache-dependency-path: frontend/package-lock.json }
+      - run: npm ci
+      - run: npm run lint
       - run: npm test
       - run: npm run build
-        working-directory: frontend
+      - run: npm audit --omit=dev --audit-level=high

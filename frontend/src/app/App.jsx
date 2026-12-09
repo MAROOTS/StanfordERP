@@ -2,20 +2,23 @@ import { BrowserRouter, Route, Routes } from 'react-router-dom';
 import { ToastProvider } from '@/contexts/ToastContext.jsx';
 import { AuthProvider } from '@/contexts/AuthContext.jsx';
 import Card from '@/components/Card.jsx';
+import OperatorOnly from '@/components/OperatorOnly.jsx';
 import EmptyState from '@/components/EmptyState.jsx';
 import ProtectedRoute from '@/components/ProtectedRoute.jsx';
 import RequirePermission from '@/components/RequirePermission.jsx';
 import AppLayout from '@/layouts/AppLayout.jsx';
 import MembersPage from '@/modules/access/MembersPage.jsx';
 import RolesPage from '@/modules/access/RolesPage.jsx';
+import AuditPage from '@/modules/audit/AuditPage.jsx';
 import AcceptInvitePage from '@/modules/account/AcceptInvitePage.jsx';
 import ForgotPasswordPage from '@/modules/account/ForgotPasswordPage.jsx';
 import ResetPasswordPage from '@/modules/account/ResetPasswordPage.jsx';
-import AuditPage from '@/modules/audit/AuditPage.jsx';
 import LoginPage from '@/modules/auth/LoginPage.jsx';
 import TenantPickerPage from '@/modules/auth/TenantPickerPage.jsx';
 import DashboardPage from '@/modules/dashboard/DashboardPage.jsx';
 import CompaniesPage from '@/modules/organization/CompaniesPage.jsx';
+import CompanyDetailPage from '@/modules/organization/CompanyDetailPage.jsx';
+import PlatformTenantsPage from '@/modules/platform/PlatformTenantsPage.jsx';
 
 function NotFound() {
     return <Card><EmptyState title="Page not found" description="The page you are looking for does not exist." /></Card>;
@@ -38,12 +41,16 @@ export default function App() {
 
                         <Route element={<ProtectedRoute requireTenant={false} />}>
                             <Route path="/select-tenant" element={<TenantPickerPage />} />
+                            <Route element={<AppLayout />}>
+                                <Route path="/platform/tenants" element={<OperatorOnly><PlatformTenantsPage /></OperatorOnly>} />
+                            </Route>
                         </Route>
 
                         <Route element={<ProtectedRoute />}>
                             <Route element={<AppLayout />}>
                                 <Route index element={<DashboardPage />} />
                                 <Route path="companies" element={guarded('organization.company.read', <CompaniesPage />)} />
+                                <Route path="companies/:companyId" element={guarded('organization.company.read', <CompanyDetailPage />)} />
                                 <Route path="members" element={guarded('identity.member.read', <MembersPage />)} />
                                 <Route path="roles" element={guarded('identity.role.read', <RolesPage />)} />
                                 <Route path="audit" element={guarded('platform.audit.read', <AuditPage />)} />

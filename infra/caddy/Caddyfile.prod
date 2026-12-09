@@ -1,0 +1,26 @@
+# Caddy obtains and renews TLS certificates for the domain automatically.
+erp.example.com {
+	encode zstd gzip
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options nosniff
+		X-Frame-Options DENY
+		Referrer-Policy no-referrer
+		Permissions-Policy "camera=(), microphone=(), geolocation=()"
+		Content-Security-Policy "default-src 'self'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'"
+		-Server
+	}
+
+	handle /api/* {
+		reverse_proxy api:8080
+	}
+	handle /actuator/health* {
+		reverse_proxy api:8080
+	}
+	handle {
+		root * /srv/frontend      # the output of `npm run build`
+		try_files {path} /index.html
+		file_server
+	}
+}
