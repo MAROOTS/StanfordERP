@@ -24,6 +24,9 @@ const ENTITY_TYPES = [
     { value: 'membership', label: 'Members' },
     { value: 'invitation', label: 'Invitations' },
     { value: 'tenant', label: 'Organization' },
+    { value: 'product', label: 'Products' },
+    { value: 'product_category', label: 'Categories' },
+    { value: 'uom', label: 'Units of measure' },
 ];
 
 function toneFor(action) {

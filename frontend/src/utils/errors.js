@@ -11,6 +11,8 @@ const CODE_MESSAGES = {
     already_registered: 'That email already has an account. Use Add member instead.',
     already_invited: 'That email already has a pending invitation. Resend or revoke it below.',
     rate_limited: 'Too many attempts. Please wait a minute and try again.',
+    stale_version: 'Someone else changed this record while you were editing it. Close this window and reopen it to see the latest version.',
+    invalid_tracking: 'Services cannot be tracked by batch or serial number.',
     already_member: 'That person is already a member of this organization.',
     cannot_grant: 'You can only grant permissions that you hold yourself.',
     cannot_manage: 'You cannot change a member who holds more access than you do.',

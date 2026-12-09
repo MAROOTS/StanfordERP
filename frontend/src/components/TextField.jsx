@@ -20,3 +20,14 @@ export function TextAreaField({ label, hint, className = '', ...input }) {
         </label>
     );
 }
+
+
+export function SelectField({ label, hint, className = '', children, ...select }) {
+    return (
+        <label className={`grid gap-1.5 text-sm font-medium text-slate-700 ${className}`}>
+            {label}
+            <select className={INPUT} {...select}>{children}</select>
+            {hint && <span className="text-xs font-normal text-slate-500">{hint}</span>}
+        </label>
+    );
+}

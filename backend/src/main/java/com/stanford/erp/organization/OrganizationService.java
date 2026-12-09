@@ -110,4 +110,11 @@ public class OrganizationService {
     private static Supplier<ResponseStatusException> notFound() {
         return () -> new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
+
+    /** For other modules: confirms the company exists in the current tenant (RLS hides other tenants'). No permission check. */
+    @Transactional(readOnly = true)
+    public void requireCompany(UUID companyId) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        repo.findCompany(ctx.tenantId(), companyId).orElseThrow(notFound());
+    }
 }

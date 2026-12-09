@@ -61,7 +61,7 @@ class DatabaseFoundationTest extends AbstractPostgresTest {
                 join pg_class k on k.oid = a.attrelid
                 join pg_namespace n on n.oid = k.relnamespace
                 where a.attname = 'tenant_id' and not a.attisdropped and k.relkind = 'r'
-                and n.nspname in ('identity', 'platform', 'organization')
+                and n.nspname in ('identity', 'platform', 'organization', 'inventory')
                   and not (k.relrowsecurity and k.relforcerowsecurity)
                 """, String.class);
         // login_events.tenant_id is a nullable audit reference, deliberately not RLS-protected.
