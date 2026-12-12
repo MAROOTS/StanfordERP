@@ -1,7 +1,7 @@
 import { useMemo } from 'react';
 import { Lock } from 'lucide-react';
 
-const MODULE_LABELS = { identity: 'Identity & access', organization: 'Organization', platform: 'Platform' };
+const MODULE_LABELS = { identity: 'Identity & access', organization: 'Organization', inventory: 'Inventory', platform: 'Platform' };
 
 // Permissions you do not hold yourself are shown but locked: you can only grant what you have.
 export default function PermissionPicker({ catalogue, selected, onChange, held, disabled }) {

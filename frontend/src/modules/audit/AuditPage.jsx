@@ -27,6 +27,7 @@ const ENTITY_TYPES = [
     { value: 'product', label: 'Products' },
     { value: 'product_category', label: 'Categories' },
     { value: 'uom', label: 'Units of measure' },
+    { value: 'stock', label: 'Stock adjustments' },
 ];
 
 function toneFor(action) {

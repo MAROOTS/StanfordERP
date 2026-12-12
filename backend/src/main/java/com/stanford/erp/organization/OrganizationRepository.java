@@ -89,6 +89,21 @@ public class OrganizationRepository {
                 + " where tenant_id = ? and company_id = ? order by code", UNIT, tenantId, companyId);
     }
 
+    private static final RowMapper<OrganizationDtos.WarehouseRef> WAREHOUSE_REF = (rs, i) -> new OrganizationDtos.WarehouseRef(
+            rs.getObject("id", UUID.class), rs.getObject("company_id", UUID.class), rs.getString("code"),
+            rs.getString("name"), rs.getString("status"));
+
+    public Optional<OrganizationDtos.WarehouseRef> findWarehouse(UUID tenantId, UUID id) {
+        return jdbc.query("select id, company_id, code, name, status from organization.warehouses "
+                + "where tenant_id = ? and id = ?", WAREHOUSE_REF, tenantId, id).stream().findFirst();
+    }
+
+    public List<OrganizationDtos.WarehouseRef> listActiveWarehouses(UUID tenantId, UUID companyId) {
+        return jdbc.query("select id, company_id, code, name, status from organization.warehouses "
+                        + "where tenant_id = ? and company_id = ? and status = 'ACTIVE' order by code",
+                WAREHOUSE_REF, tenantId, companyId);
+    }
+
     public UnitView insertUnit(UnitKind kind, UUID tenantId, UUID companyId, UUID userId,
                                String code, UnitRequest r) {
         List<Object> args = new ArrayList<>(List.of(tenantId, companyId, code, r.name(), userId, userId));

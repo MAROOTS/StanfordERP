@@ -87,4 +87,9 @@ public abstract class AbstractPostgresTest {
         assertThat(cause).isInstanceOf(PSQLException.class);
         assertThat(cause.getMessage()).contains(expectedMessage);
     }
+
+    /** A JDBC connection as the database superuser: tests use it to tamper with data the application cannot touch. */
+    protected JdbcTemplate adminJdbc() {
+        return new JdbcTemplate(new DriverManagerDataSource(PG.getJdbcUrl(), "stanford_admin", "admin_test"));
+    }
 }

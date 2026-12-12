@@ -1,4 +1,4 @@
-import { Building2, Globe, LayoutDashboard, Package, Ruler, ScrollText, ShieldCheck, Users } from 'lucide-react';
+import { Boxes, Building2, Globe, LayoutDashboard, Package, Ruler, ScrollText, ShieldCheck, Users } from 'lucide-react';
 
 // An item with a `permission` is only shown to users who hold it. Hiding is a courtesy:
 // the API enforces every permission regardless.
@@ -21,6 +21,8 @@ export const NAV_GROUPS = [
         items: [
             { to: '/inventory/products', label: 'Products', icon: Package, permission: 'inventory.product.read',
                 description: 'The catalogue of goods and services' },
+            { to: '/inventory/stock', label: 'Stock', icon: Boxes, permission: 'inventory.stock.read',
+                description: 'On-hand quantities and every stock movement' },
             { to: '/inventory/units', label: 'Units of measure', icon: Ruler, permission: 'inventory.product.read',
                 description: 'How products are counted' },
         ],

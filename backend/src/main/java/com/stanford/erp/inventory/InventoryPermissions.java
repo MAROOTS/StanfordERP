@@ -5,4 +5,7 @@ public final class InventoryPermissions {
 
     public static final String PRODUCT_READ = "inventory.product.read";
     public static final String PRODUCT_MANAGE = "inventory.product.manage";
+    public static final String STOCK_READ = "inventory.stock.read";
+    public static final String STOCK_POST = "inventory.stock.post";
+    public static final String STOCK_ADJUST = "inventory.stock.adjust";
 }

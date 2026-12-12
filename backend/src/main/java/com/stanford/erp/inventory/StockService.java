@@ -1,0 +1,343 @@
+package com.stanford.erp.inventory;
+
+import com.stanford.erp.identity.PermissionService;
+import com.stanford.erp.inventory.InventoryDtos.ProductView;
+import com.stanford.erp.inventory.InventoryDtos.UomView;
+import com.stanford.erp.inventory.StockDtos.BalanceView;
+import com.stanford.erp.inventory.StockDtos.Discrepancy;
+import com.stanford.erp.inventory.StockDtos.MovementRequest;
+import com.stanford.erp.inventory.StockDtos.MovementView;
+import com.stanford.erp.inventory.StockDtos.Paged;
+import com.stanford.erp.inventory.StockDtos.Reconciliation;
+import com.stanford.erp.inventory.StockDtos.TransferRequest;
+import com.stanford.erp.inventory.StockDtos.TransferView;
+import com.stanford.erp.inventory.StockDtos.WarehouseView;
+import com.stanford.erp.organization.OrganizationDtos.WarehouseRef;
+import com.stanford.erp.organization.OrganizationService;
+import com.stanford.erp.platform.audit.AuditService;
+import com.stanford.erp.platform.tenancy.ContextHolder;
+import com.stanford.erp.platform.tenancy.RequestContext;
+import com.stanford.erp.platform.web.BusinessRuleException;
+import com.stanford.erp.platform.web.RequestIdFilter;
+import java.math.BigDecimal;
+import java.math.RoundingMode;
+import java.time.Duration;
+import java.time.Instant;
+import java.util.Comparator;
+import java.util.List;
+import java.util.Optional;
+import java.util.Set;
+import java.util.UUID;
+import org.slf4j.MDC;
+import org.springframework.dao.DataIntegrityViolationException;
+import org.springframework.http.HttpStatus;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+public class StockService {
+
+    public record PostResult(MovementView movement, boolean replayed) {}
+
+    public record TransferResult(TransferView transfer, boolean replayed) {}
+
+    private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
+    private static final String NON_NEGATIVE = "stock_balances_non_negative";
+    private static final Set<String> TYPES = Set.of("RECEIPT", "ISSUE", "ADJUSTMENT", "TRANSFER_OUT", "TRANSFER_IN");
+    private static final int MAX_PAGE_SIZE = 100;
+    private static final int MAX_PAGE = 100_000;
+
+    private final StockRepository stock;
+    private final InventoryRepository inventory;
+    private final OrganizationService organization;
+    private final PermissionService permissions;
+    private final AuditService audit;
+
+    public StockService(StockRepository stock, InventoryRepository inventory, OrganizationService organization,
+                        PermissionService permissions, AuditService audit) {
+        this.stock = stock;
+        this.inventory = inventory;
+        this.organization = organization;
+        this.permissions = permissions;
+        this.audit = audit;
+    }
+
+    // ================= posting =================
+
+    @Transactional
+    public PostResult receive(UUID companyId, MovementRequest r) {
+        return post(companyId, "RECEIPT", r, InventoryPermissions.STOCK_POST);
+    }
+
+    @Transactional
+    public PostResult issue(UUID companyId, MovementRequest r) {
+        return post(companyId, "ISSUE", r, InventoryPermissions.STOCK_POST);
+    }
+
+    @Transactional
+    public PostResult adjust(UUID companyId, MovementRequest r) {
+        return post(companyId, "ADJUSTMENT", r, InventoryPermissions.STOCK_ADJUST);
+    }
+
+    private PostResult post(UUID companyId, String type, MovementRequest r, String permission) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        UUID tenant = ctx.tenantId();
+        permissions.require(permission);
+        organization.requireCompany(companyId);
+
+        BigDecimal requested = r.quantity();
+        Optional<MovementView> replay = replay(tenant, r.idempotencyKey(), type, r.productId(), r.warehouseId(),
+                "ISSUE".equals(type) ? requested.negate() : requested);
+        if (replay.isPresent()) {
+            return new PostResult(replay.get(), true);
+        }
+
+        if ("ADJUSTMENT".equals(type) && (r.note() == null || r.note().isBlank())) {
+            throw bad("note_required");
+        }
+        Instant when = occurredAt(r.occurredAt());
+        boolean receiving = "RECEIPT".equals(type);
+        ProductView product = stockableProduct(tenant, companyId, r.productId(), receiving);
+        UomView unit = inventory.findUnit(tenant, product.baseUomId()).orElseThrow();
+        WarehouseRef warehouse = warehouse(companyId, r.warehouseId(), receiving);
+        BigDecimal quantity = checkQuantity(requested, unit.decimalPlaces(), "ADJUSTMENT".equals(type));
+        BigDecimal signed = "ISSUE".equals(type) ? quantity.negate() : quantity;
+
+        // Ledger first (a duplicate idempotency key fails here, before any balance is touched), then the snapshot.
+        UUID id = stock.insertMovement(tenant, companyId, product.id(), warehouse.id(), type, signed, null,
+                blankToNull(r.note()), blankToNull(r.idempotencyKey()), when, ctx.userId(),
+                MDC.get(RequestIdFilter.MDC_KEY));
+        applyBalance(tenant, companyId, product.id(), warehouse.id(), signed);
+
+        MovementView view = stock.findMovement(tenant, id).orElseThrow();
+        if ("ADJUSTMENT".equals(type)) {
+            audit.record("stock.adjusted", "stock", id, companyId, AuditService.summary(null, AuditService.details(
+                    "sku", product.sku(), "warehouse", warehouse.code(), "quantity", view.quantity(),
+                    "note", view.note())));
+        }
+        return new PostResult(view, false);
+    }
+
+    @Transactional
+    public TransferResult transfer(UUID companyId, TransferRequest r) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        UUID tenant = ctx.tenantId();
+        permissions.require(InventoryPermissions.STOCK_POST);
+        organization.requireCompany(companyId);
+
+        if (r.fromWarehouseId().equals(r.toWarehouseId())) {
+            throw bad("same_warehouse");
+        }
+        Optional<TransferView> replay = replayTransfer(tenant, r);
+        if (replay.isPresent()) {
+            return new TransferResult(replay.get(), true);
+        }
+
+        Instant when = occurredAt(r.occurredAt());
+        ProductView product = stockableProduct(tenant, companyId, r.productId(), false);
+        UomView unit = inventory.findUnit(tenant, product.baseUomId()).orElseThrow();
+        WarehouseRef from = warehouse(companyId, r.fromWarehouseId(), false);
+        WarehouseRef to = warehouse(companyId, r.toWarehouseId(), true);
+        BigDecimal quantity = checkQuantity(r.quantity(), unit.decimalPlaces(), false);
+
+        UUID transferId = UUID.randomUUID();
+        String note = blankToNull(r.note());
+        String requestId = MDC.get(RequestIdFilter.MDC_KEY);
+        UUID outId = stock.insertMovement(tenant, companyId, product.id(), from.id(), "TRANSFER_OUT", quantity.negate(),
+                transferId, note, blankToNull(r.idempotencyKey()), when, ctx.userId(), requestId);
+        UUID inId = stock.insertMovement(tenant, companyId, product.id(), to.id(), "TRANSFER_IN", quantity,
+                transferId, note, null, when, ctx.userId(), requestId);
+
+        // Always lock balance rows in the same order, whichever direction the stock moves. Without this, two opposite
+        // transfers each hold one row and wait for the other: PostgreSQL then aborts one with a deadlock.
+        List<UUID> lockOrder = List.of(from.id(), to.id()).stream()
+                .sorted(Comparator.comparing(UUID::toString)).toList();
+        for (UUID warehouseId : lockOrder) {
+            applyBalance(tenant, companyId, product.id(), warehouseId,
+                    warehouseId.equals(from.id()) ? quantity.negate() : quantity);
+        }
+
+        return new TransferResult(new TransferView(transferId,
+                stock.findMovement(tenant, outId).orElseThrow(), stock.findMovement(tenant, inId).orElseThrow()), false);
+    }
+
+    private void applyBalance(UUID tenant, UUID companyId, UUID productId, UUID warehouseId, BigDecimal delta) {
+        try {
+            if (delta.signum() > 0) {
+                stock.increase(tenant, companyId, productId, warehouseId, delta);
+            } else if (!stock.decrease(tenant, companyId, productId, warehouseId, delta.negate())) {
+                throw insufficientStock();   // there has never been any stock here
+            }
+        } catch (DataIntegrityViolationException e) {
+            String cause = e.getMostSpecificCause().getMessage();
+            if (cause != null && cause.contains(NON_NEGATIVE)) {
+                throw insufficientStock();
+            }
+            throw e;
+        }
+    }
+
+    // ================= idempotent replays =================
+
+    private Optional<MovementView> replay(UUID tenant, String key, String type, UUID productId, UUID warehouseId,
+                                          BigDecimal delta) {
+        if (key == null || key.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<MovementView> existing = stock.findByIdempotencyKey(tenant, key);
+        if (existing.isEmpty()) {
+            return Optional.empty();
+        }
+        MovementView m = existing.get();
+        boolean same = m.type().equals(type) && m.productId().equals(productId)
+                && m.warehouseId().equals(warehouseId) && new BigDecimal(m.quantity()).compareTo(delta) == 0;
+        if (!same) {
+            throw new BusinessRuleException(HttpStatus.CONFLICT, "idempotency_conflict");
+        }
+        return existing;
+    }
+
+    private Optional<TransferView> replayTransfer(UUID tenant, TransferRequest r) {
+        String key = r.idempotencyKey();
+        if (key == null || key.isBlank()) {
+            return Optional.empty();
+        }
+        Optional<MovementView> existing = stock.findByIdempotencyKey(tenant, key);
+        if (existing.isEmpty()) {
+            return Optional.empty();
+        }
+        MovementView out = existing.get();
+        MovementView in = out.transferId() == null ? null : stock.findTransferLegs(tenant, out.transferId()).stream()
+                .filter(m -> "TRANSFER_IN".equals(m.type())).findFirst().orElse(null);
+        boolean same = in != null && "TRANSFER_OUT".equals(out.type()) && out.productId().equals(r.productId())
+                && out.warehouseId().equals(r.fromWarehouseId()) && in.warehouseId().equals(r.toWarehouseId())
+                && new BigDecimal(in.quantity()).compareTo(r.quantity()) == 0;
+        if (!same) {
+            throw new BusinessRuleException(HttpStatus.CONFLICT, "idempotency_conflict");
+        }
+        return Optional.of(new TransferView(out.transferId(), out, in));
+    }
+
+    // ================= reads =================
+
+    @Transactional(readOnly = true)
+    public List<WarehouseView> warehouses(UUID companyId) {
+        permissions.require(InventoryPermissions.STOCK_READ);
+        organization.requireCompany(companyId);
+        return organization.listActiveWarehouses(companyId).stream()
+                .map(w -> new WarehouseView(w.id(), w.code(), w.name())).toList();
+    }
+
+    @Transactional(readOnly = true)
+    public Paged<BalanceView> balances(UUID companyId, UUID warehouseId, UUID productId, String q,
+                                       boolean includeZero, int page, int size) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        permissions.require(InventoryPermissions.STOCK_READ);
+        organization.requireCompany(companyId);
+        int safeSize = clampSize(size);
+        int safePage = clampPage(page);
+        List<BalanceView> rows = stock.listBalances(ctx.tenantId(), companyId, warehouseId, productId, q, includeZero,
+                safeSize + 1, (long) safePage * safeSize);
+        return paged(rows, safePage, safeSize);
+    }
+
+    @Transactional(readOnly = true)
+    public Paged<MovementView> movements(UUID companyId, UUID warehouseId, UUID productId, String type,
+                                         int page, int size) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        permissions.require(InventoryPermissions.STOCK_READ);
+        organization.requireCompany(companyId);
+        String filter = type == null || type.isBlank() ? null : type.trim();
+        if (filter != null && !TYPES.contains(filter)) {
+            throw bad("invalid_type");
+        }
+        int safeSize = clampSize(size);
+        int safePage = clampPage(page);
+        List<MovementView> rows = stock.listMovements(ctx.tenantId(), companyId, warehouseId, productId, filter,
+                safeSize + 1, (long) safePage * safeSize);
+        return paged(rows, safePage, safeSize);
+    }
+
+    /** Proves the snapshot equals the ledger. Anything reported here is a bug or tampering: investigate. */
+    @Transactional(readOnly = true)
+    public Reconciliation reconcile(UUID companyId) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        permissions.require(InventoryPermissions.STOCK_READ);
+        organization.requireCompany(companyId);
+        List<Discrepancy> found = stock.reconcile(ctx.tenantId(), companyId);
+        return new Reconciliation(found.isEmpty(), found);
+    }
+
+    // ================= rules =================
+
+    private ProductView stockableProduct(UUID tenant, UUID companyId, UUID productId, boolean requireActive) {
+        ProductView p = inventory.findProduct(tenant, companyId, productId).orElseThrow(() -> bad("unknown_product"));
+        if (!"GOODS".equals(p.kind())) {
+            throw bad("not_stockable");
+        }
+        if (!"NONE".equals(p.tracking())) {
+            throw bad("tracking_not_supported");   // batch/serial tracking arrives in a later step
+        }
+        if (requireActive && !"ACTIVE".equals(p.status())) {
+            throw bad("product_archived");         // archived products may still send stock out, never take more in
+        }
+        return p;
+    }
+
+    private WarehouseRef warehouse(UUID companyId, UUID warehouseId, boolean requireActive) {
+        WarehouseRef w = organization.findWarehouse(warehouseId)
+                .filter(x -> x.companyId().equals(companyId)).orElseThrow(() -> bad("unknown_warehouse"));
+        if (requireActive && !"ACTIVE".equals(w.status())) {
+            throw bad("warehouse_archived");
+        }
+        return w;
+    }
+
+    private static BigDecimal checkQuantity(BigDecimal q, int decimals, boolean signed) {
+        if (q.signum() == 0 || (!signed && q.signum() < 0) || q.abs().compareTo(MAX_QUANTITY) > 0) {
+            throw bad("invalid_quantity");
+        }
+        if (q.stripTrailingZeros().scale() > decimals) {
+            throw bad("too_many_decimals");
+        }
+        return q.setScale(decimals, RoundingMode.UNNECESSARY);
+    }
+
+    private static Instant occurredAt(Instant requested) {
+        Instant now = Instant.now();
+        if (requested == null) {
+            return now;
+        }
+        if (requested.isAfter(now.plus(Duration.ofMinutes(5)))) {
+            throw bad("invalid_date");
+        }
+        return requested;
+    }
+
+    // ================= helpers =================
+
+    private static <T> Paged<T> paged(List<T> rows, int page, int size) {
+        boolean hasMore = rows.size() > size;
+        return new Paged<>(hasMore ? List.copyOf(rows.subList(0, size)) : rows, page, size, hasMore);
+    }
+
+    private static int clampSize(int size) {
+        return Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
+    }
+
+    private static int clampPage(int page) {
+        return Math.min(Math.max(page, 0), MAX_PAGE);
+    }
+
+    private static String blankToNull(String s) {
+        return s == null || s.isBlank() ? null : s.trim();
+    }
+
+    private static BusinessRuleException bad(String code) {
+        return new BusinessRuleException(HttpStatus.BAD_REQUEST, code);
+    }
+
+    private static BusinessRuleException insufficientStock() {
+        return new BusinessRuleException(HttpStatus.CONFLICT, "insufficient_stock");
+    }
+}

@@ -33,4 +33,7 @@ public final class OrganizationDtos {
 
     public record UnitView(UUID id, UUID companyId, String code, String name, String status,
                            UUID branchId, String address) {}
+
+    /** What other modules may know about a warehouse. */
+    public record WarehouseRef(UUID id, UUID companyId, String code, String name, String status) {}
 }

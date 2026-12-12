@@ -1,0 +1,51 @@
+package com.stanford.erp.inventory;
+
+import jakarta.validation.constraints.NotNull;
+import jakarta.validation.constraints.Pattern;
+import jakarta.validation.constraints.Size;
+import java.math.BigDecimal;
+import java.time.Instant;
+import java.util.List;
+import java.util.UUID;
+
+public final class StockDtos {
+    private StockDtos() {}
+
+    /** quantity is always in the product's unit. Receipts and issues take a positive number; adjustments may be negative. */
+    public record MovementRequest(
+            @NotNull UUID productId,
+            @NotNull UUID warehouseId,
+            @NotNull BigDecimal quantity,
+            Instant occurredAt,
+            @Size(max = 300) String note,
+            @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey) {}
+
+    public record TransferRequest(
+            @NotNull UUID productId,
+            @NotNull UUID fromWarehouseId,
+            @NotNull UUID toWarehouseId,
+            @NotNull BigDecimal quantity,
+            Instant occurredAt,
+            @Size(max = 300) String note,
+            @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey) {}
+
+    /** Quantities travel as exact decimal strings, never as floating-point numbers. */
+    public record MovementView(UUID id, UUID productId, String sku, String productName,
+                               UUID warehouseId, String warehouseCode, String warehouseName,
+                               String type, String quantity, UUID transferId, String note,
+                               Instant occurredAt, Instant createdAt, String createdBy) {}
+
+    public record TransferView(UUID transferId, MovementView out, MovementView in) {}
+
+    public record BalanceView(UUID productId, String sku, String productName, String uomCode, int decimalPlaces,
+                              UUID warehouseId, String warehouseCode, String warehouseName, String onHand) {}
+
+    public record WarehouseView(UUID id, String code, String name) {}
+
+    public record Discrepancy(UUID productId, String sku, UUID warehouseId, String warehouseCode,
+                              String balance, String ledger) {}
+
+    public record Reconciliation(boolean consistent, List<Discrepancy> discrepancies) {}
+
+    public record Paged<T>(List<T> items, int page, int size, boolean hasMore) {}
+}

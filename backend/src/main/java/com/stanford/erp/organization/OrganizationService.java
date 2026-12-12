@@ -12,6 +12,7 @@ import com.stanford.erp.platform.tenancy.RequestContext;
 import java.time.ZoneId;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.UUID;
 import java.util.function.Supplier;
 import org.springframework.http.HttpStatus;
@@ -93,6 +94,19 @@ public class OrganizationService {
         audit.record(entityType + ".created", entityType, created.id(), companyId,
                 AuditService.summary(null, created));
         return created;
+    }
+
+    /** For other modules; they apply their own permission checks. Other tenants' warehouses are invisible (RLS). */
+    @Transactional(readOnly = true)
+    public Optional<OrganizationDtos.WarehouseRef> findWarehouse(UUID warehouseId) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        return repo.findWarehouse(ctx.tenantId(), warehouseId);
+    }
+
+    @Transactional(readOnly = true)
+    public List<OrganizationDtos.WarehouseRef> listActiveWarehouses(UUID companyId) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        return repo.listActiveWarehouses(ctx.tenantId(), companyId);
     }
 
     private static String normalizeCode(String code) {

@@ -1,0 +1,152 @@
+package com.stanford.erp;
+
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
+
+import com.jayway.jsonpath.JsonPath;
+import java.util.List;
+import java.util.UUID;
+import org.junit.jupiter.api.BeforeEach;
+import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.ResultActions;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
+
+/** One tenant with a company, two warehouses, two units and a few products. Subclasses add @AutoConfigureMockMvc. */
+abstract class StockTestSupport extends AbstractPostgresTest {
+
+    static final String PASSWORD = "Correct-Horse-9";
+    static final String[] ADMIN = {
+            "organization.company.read", "organization.company.manage",
+            "organization.structure.read", "organization.structure.manage",
+            "inventory.product.read", "inventory.product.manage",
+            "inventory.stock.read", "inventory.stock.post", "inventory.stock.adjust", "platform.audit.read"};
+
+    record Actor(UUID userId, String token) {}
+
+    @Autowired MockMvc mvc;
+    @Autowired JdbcTemplate jdbc;
+    @Autowired PasswordEncoder encoder;
+
+    UUID tenantA;
+    UUID tenantB;
+    Actor admin;
+    Actor adminB;
+    String company1;
+    String company2;
+    String companyB;
+    String w1;
+    String w2;
+    String wOther;      // a warehouse of company 2
+    String pcs;         // 0 decimals
+    String kg;          // 3 decimals
+    String widget;      // goods in PCS
+    String flour;       // goods in KG
+    String service;
+    String tracked;     // tracked by batch
+
+    @BeforeEach
+    void setUpFixtures() throws Exception {
+        tenantA = newTenant();
+        tenantB = newTenant();
+        admin = member(tenantA, ADMIN);
+        adminB = member(tenantB, ADMIN);
+        company1 = createCompany(admin, tenantA, "c1");
+        company2 = createCompany(admin, tenantA, "c2");
+        companyB = createCompany(adminB, tenantB, "cb");
+        w1 = createWarehouse(company1, "W1");
+        w2 = createWarehouse(company1, "W2");
+        wOther = createWarehouse(company2, "WX");
+        pcs = idOf(call(post("/api/v1/units-of-measure"), admin, tenantA, "{\"code\":\"PCS\",\"name\":\"Piece\",\"decimalPlaces\":0}"));
+        kg = idOf(call(post("/api/v1/units-of-measure"), admin, tenantA, "{\"code\":\"KG\",\"name\":\"Kilogram\",\"decimalPlaces\":3}"));
+        widget = createProduct("WID-1", "Widget", pcs, "GOODS", "NONE");
+        flour = createProduct("FLR-1", "Flour", kg, "GOODS", "NONE");
+        service = createProduct("SVC-1", "Consulting", pcs, "SERVICE", "NONE");
+        tracked = createProduct("TRK-1", "Tracked", pcs, "GOODS", "BATCH");
+    }
+
+    // ---------------- requests ----------------
+
+    ResultActions call(MockHttpServletRequestBuilder builder, Actor actor, UUID tenant, String json) throws Exception {
+        builder.header("Authorization", "Bearer " + actor.token()).header("X-Tenant-Id", tenant.toString());
+        if (json != null) {
+            builder.contentType(MediaType.APPLICATION_JSON).content(json);
+        }
+        return mvc.perform(builder);
+    }
+
+    String idOf(ResultActions result) throws Exception {
+        return JsonPath.read(result.andExpect(status().isCreated()).andReturn().getResponse().getContentAsString(), "$.id");
+    }
+
+    String stock(String companyId, String path) {
+        return "/api/v1/companies/" + companyId + "/stock/" + path;
+    }
+
+    static String move(String productId, String warehouseId, String quantity, String note, String key) {
+        return "{\"productId\":\"" + productId + "\",\"warehouseId\":\"" + warehouseId + "\",\"quantity\":\"" + quantity
+                + "\",\"note\":" + (note == null ? "null" : "\"" + note + "\"")
+                + ",\"idempotencyKey\":" + (key == null ? "null" : "\"" + key + "\"") + "}";
+    }
+
+    static String transferJson(String productId, String from, String to, String quantity, String key) {
+        return "{\"productId\":\"" + productId + "\",\"fromWarehouseId\":\"" + from + "\",\"toWarehouseId\":\"" + to
+                + "\",\"quantity\":\"" + quantity + "\",\"note\":null,\"idempotencyKey\":"
+                + (key == null ? "null" : "\"" + key + "\"") + "}";
+    }
+
+    /** Receives stock and insists it was accepted. */
+    void receive(String productId, String warehouseId, String quantity) throws Exception {
+        call(post(stock(company1, "receipts")), admin, tenantA, move(productId, warehouseId, quantity, null, null))
+                .andExpect(status().isCreated());
+    }
+
+    /** The on-hand text for one product in one warehouse, or "none" if it has never held stock. */
+    String onHand(String productId, String warehouseId) throws Exception {
+        String body = call(get(stock(company1, "balances") + "?includeZero=true&warehouseId=" + warehouseId + "&size=100"),
+                admin, tenantA, null).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        List<String> found = JsonPath.read(body, "$.items[?(@.productId=='" + productId + "')].onHand");
+        return found.isEmpty() ? "none" : found.get(0);
+    }
+
+    // ---------------- fixtures ----------------
+
+    private String createCompany(Actor actor, UUID tenant, String code) throws Exception {
+        return idOf(call(post("/api/v1/companies"), actor, tenant, "{\"code\":\"" + code + "\",\"name\":\"" + code
+                + " Ltd\",\"baseCurrency\":\"KES\",\"countryCode\":\"KE\",\"timezone\":\"Africa/Nairobi\"}"));
+    }
+
+    private String createWarehouse(String companyId, String code) throws Exception {
+        return idOf(call(post("/api/v1/companies/" + companyId + "/warehouses"), admin, tenantA,
+                "{\"code\":\"" + code + "\",\"name\":\"" + code + " store\"}"));
+    }
+
+    private String createProduct(String sku, String name, String unitId, String kind, String tracking) throws Exception {
+        return idOf(call(post("/api/v1/companies/" + company1 + "/products"), admin, tenantA,
+                "{\"sku\":\"" + sku + "\",\"name\":\"" + name + "\",\"description\":null,\"categoryId\":null,\"baseUomId\":\""
+                        + unitId + "\",\"kind\":\"" + kind + "\",\"tracking\":\"" + tracking + "\"}"));
+    }
+
+    UUID newTenant() {
+        String slug = "t-" + UUID.randomUUID().toString().substring(0, 8);
+        return jdbc.queryForObject("insert into platform.tenants (slug, name) values (?, ?) returning id", UUID.class, slug, slug);
+    }
+
+    Actor member(UUID tenant, String... permissions) throws Exception {
+        String email = "u-" + UUID.randomUUID() + "@example.com";
+        UUID userId = jdbc.queryForObject(
+                "insert into identity.users (email, display_name, password_hash) values (?, 'Test User', ?) returning id",
+                UUID.class, email, encoder.encode(PASSWORD));
+        asContext(userId, tenant, () -> jdbc.update(
+                "insert into identity.tenant_memberships (tenant_id, user_id) values (?, ?)", tenant, userId));
+        grantPermissions(tenant, userId, permissions);
+        String body = mvc.perform(post("/api/v1/auth/login").contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"password\":\"" + PASSWORD + "\"}"))
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        return new Actor(userId, JsonPath.read(body, "$.accessToken"));
+    }
+}

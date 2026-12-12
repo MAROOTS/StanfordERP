@@ -18,3 +18,28 @@ export function listProducts(companyId, { q, status = 'ACTIVE', categoryId, page
 }
 export const createProduct = (companyId, body) => api(`/companies/${companyId}/products`, { method: 'POST', body });
 export const updateProduct = (companyId, id, body) => api(`/companies/${companyId}/products/${id}`, { method: 'PUT', body });
+
+
+// ---- stock ledger (all per company) ----
+export const listStockWarehouses = (companyId) => api(`/companies/${companyId}/stock/warehouses`);
+
+export function listBalances(companyId, { warehouseId, q, includeZero = false, page = 0, size = 25 } = {}) {
+    const params = new URLSearchParams({ page: String(page), size: String(size), includeZero: String(includeZero) });
+    if (warehouseId) params.set('warehouseId', warehouseId);
+    if (q) params.set('q', q);
+    return api(`/companies/${companyId}/stock/balances?${params}`);
+}
+
+export function listMovements(companyId, { warehouseId, type, productId, page = 0, size = 25 } = {}) {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (warehouseId) params.set('warehouseId', warehouseId);
+    if (type) params.set('type', type);
+    if (productId) params.set('productId', productId);
+    return api(`/companies/${companyId}/stock/movements?${params}`);
+}
+
+export const postReceipt = (companyId, body) => api(`/companies/${companyId}/stock/receipts`, { method: 'POST', body });
+export const postIssue = (companyId, body) => api(`/companies/${companyId}/stock/issues`, { method: 'POST', body });
+export const postAdjustment = (companyId, body) => api(`/companies/${companyId}/stock/adjustments`, { method: 'POST', body });
+export const postTransfer = (companyId, body) => api(`/companies/${companyId}/stock/transfers`, { method: 'POST', body });
+export const reconcileStock = (companyId) => api(`/companies/${companyId}/stock/reconciliation`);

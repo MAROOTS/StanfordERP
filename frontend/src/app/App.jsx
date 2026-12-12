@@ -17,6 +17,7 @@ import LoginPage from '@/modules/auth/LoginPage.jsx';
 import TenantPickerPage from '@/modules/auth/TenantPickerPage.jsx';
 import DashboardPage from '@/modules/dashboard/DashboardPage.jsx';
 import ProductsPage from '@/modules/inventory/ProductsPage.jsx';
+import StockPage from '@/modules/inventory/StockPage.jsx';
 import UnitsPage from '@/modules/inventory/UnitsPage.jsx';
 import CompaniesPage from '@/modules/organization/CompaniesPage.jsx';
 import CompanyDetailPage from '@/modules/organization/CompanyDetailPage.jsx';
@@ -54,6 +55,7 @@ export default function App() {
                                 <Route path="companies" element={guarded('organization.company.read', <CompaniesPage />)} />
                                 <Route path="companies/:companyId" element={guarded('organization.company.read', <CompanyDetailPage />)} />
                                 <Route path="inventory/products" element={guarded('inventory.product.read', <ProductsPage />)} />
+                                <Route path="inventory/stock" element={guarded('inventory.stock.read', <StockPage />)} />
                                 <Route path="inventory/units" element={guarded('inventory.product.read', <UnitsPage />)} />
                                 <Route path="members" element={guarded('identity.member.read', <MembersPage />)} />
                                 <Route path="roles" element={guarded('identity.role.read', <RolesPage />)} />
