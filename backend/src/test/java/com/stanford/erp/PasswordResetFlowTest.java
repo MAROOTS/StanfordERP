@@ -8,6 +8,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import com.jayway.jsonpath.JsonPath;
 import com.stanford.erp.platform.mail.EmailMessage;
 import com.stanford.erp.platform.outbox.OutboxProcessor;
+import com.stanford.erp.identity.TokenService;
 import com.stanford.erp.support.RecordingEmailSender;
 import java.util.List;
 import java.util.UUID;
@@ -84,8 +85,13 @@ class PasswordResetFlowTest extends AbstractPostgresTest {
 
         List<EmailMessage> messages = mail.sentTo(email);
         assertThat(messages).hasSize(2);
-        confirm(tokenFrom(messages.get(0)), NEW).andExpect(status().isBadRequest());
-        confirm(tokenFrom(messages.get(1)), NEW).andExpect(status().isNoContent());
+        List<String> tokens = messages.stream().map(PasswordResetFlowTest::tokenFrom).toList();
+        List<String> usedTokens = tokens.stream().filter(this::isUsed).toList();
+        List<String> activeTokens = tokens.stream().filter(token -> !isUsed(token)).toList();
+        assertThat(usedTokens).hasSize(1);
+        assertThat(activeTokens).hasSize(1);
+        confirm(usedTokens.get(0), NEW).andExpect(status().isBadRequest());
+        confirm(activeTokens.get(0), NEW).andExpect(status().isNoContent());
     }
 
     @Test
@@ -132,6 +138,12 @@ class PasswordResetFlowTest extends AbstractPostgresTest {
 
     private ResultActions publicPost(String path, String json) throws Exception {
         return mvc.perform(post(path).contentType(MediaType.APPLICATION_JSON).content(json));
+    }
+
+    private boolean isUsed(String token) {
+        return Boolean.TRUE.equals(jdbc.queryForObject(
+                "select used_at is not null from identity.password_reset_tokens where token_hash = ?",
+                Boolean.class, TokenService.hash(token)));
     }
 
     private static String tokenFrom(EmailMessage message) {

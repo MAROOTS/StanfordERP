@@ -19,6 +19,7 @@ import DashboardPage from '@/modules/dashboard/DashboardPage.jsx';
 import ProductsPage from '@/modules/inventory/ProductsPage.jsx';
 import StockPage from '@/modules/inventory/StockPage.jsx';
 import UnitsPage from '@/modules/inventory/UnitsPage.jsx';
+import SuppliersPage from '@/modules/procurement/SuppliersPage.jsx';
 import CompaniesPage from '@/modules/organization/CompaniesPage.jsx';
 import CompanyDetailPage from '@/modules/organization/CompanyDetailPage.jsx';
 import PlatformTenantsPage from '@/modules/platform/PlatformTenantsPage.jsx';
@@ -57,6 +58,7 @@ export default function App() {
                                 <Route path="inventory/products" element={guarded('inventory.product.read', <ProductsPage />)} />
                                 <Route path="inventory/stock" element={guarded('inventory.stock.read', <StockPage />)} />
                                 <Route path="inventory/units" element={guarded('inventory.product.read', <UnitsPage />)} />
+                                <Route path="purchasing/suppliers" element={guarded('procurement.supplier.read', <SuppliersPage />)} />
                                 <Route path="members" element={guarded('identity.member.read', <MembersPage />)} />
                                 <Route path="roles" element={guarded('identity.role.read', <RolesPage />)} />
                                 <Route path="audit" element={guarded('platform.audit.read', <AuditPage />)} />
