@@ -1,27 +1,15 @@
 import { useEffect, useState } from 'react';
-import { Plus, Trash2 } from 'lucide-react';
 import Button from '@/components/Button.jsx';
 import Card from '@/components/Card.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
 import TextField, { SelectField, TextAreaField } from '@/components/TextField.jsx';
+import { blankLine, lineBody, lineFrom, lineReady } from '@/modules/documents/orderLines.js';
+import OrderLines from '@/modules/documents/OrderLines.jsx';
 import { listUnitsOfMeasure } from '@/modules/inventory/inventoryApi.js';
-import ProductPicker from '@/modules/inventory/ProductPicker.jsx';
 import { createOrder, listPurchasingWarehouses, listSuppliers, updateOrder } from '@/modules/procurement/procurementApi.js';
 import { describeError } from '@/utils/errors.js';
 import { newKey } from '@/utils/idempotency.js';
-import { checkAmount, currencyDecimals, groupDigits, orderTotals } from '@/utils/money.js';
-import { checkQuantity } from '@/utils/quantity.js';
-
-const blankLine = () => ({ key: newKey(), product: null, quantity: '', unitPrice: '', taxPercent: '0', description: '' });
-
-const fromOrder = (l) => ({
-    key: l.id,
-    product: { id: l.productId, sku: l.sku, name: l.productName, uomCode: l.uomCode, baseUomId: l.baseUomId },
-    quantity: l.quantity,
-    unitPrice: l.unitPrice,
-    taxPercent: l.taxPercent,
-    description: l.description ?? '',
-});
+import { checkAmount } from '@/utils/money.js';
 
 /** Creates an order, or edits a draft when `order` is given. */
 export default function OrderForm({ company, order, onCancel, onSaved }) {
@@ -38,12 +26,11 @@ export default function OrderForm({ company, order, onCancel, onSaved }) {
         expectedDate: order?.expectedDate ?? '',
         note: order?.note ?? '',
     });
-    const [lines, setLines] = useState(() => (order ? order.lines.map(fromOrder) : [blankLine()]));
+    const [lines, setLines] = useState(() => (order ? order.lines.map(lineFrom) : [blankLine()]));
     const [key] = useState(newKey);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
     const set = (field) => (e) => setForm((f) => ({ ...f, [field]: e.target.value }));
-    const setLine = (lineKey, patch) => setLines((rows) => rows.map((l) => (l.key === lineKey ? { ...l, ...patch } : l)));
 
     useEffect(() => {
         let cancelled = false;
@@ -80,17 +67,9 @@ export default function OrderForm({ company, order, onCancel, onSaved }) {
 
     const currency = form.currency.trim().toUpperCase();
     const foreign = currency !== company.baseCurrency;
-    const decimalsOf = (product) => units.find((u) => u.id === product?.baseUomId)?.decimalPlaces ?? 0;
-    const problems = (l) => ({
-        quantity: l.product && l.quantity !== '' ? checkQuantity(l.quantity, decimalsOf(l.product)) : null,
-        unitPrice: l.unitPrice !== '' ? checkAmount(l.unitPrice, { max: 999999999999, decimals: 6 }) : null,
-        taxPercent: checkAmount(l.taxPercent, { max: 100, decimals: 4 }),
-    });
-    const lineReady = (l) => l.product && l.quantity !== '' && l.unitPrice !== '' && Object.values(problems(l)).every((p) => !p);
     const rateProblem = foreign && form.exchangeRate !== '' ? checkAmount(form.exchangeRate, { max: 999999999, decimals: 10 }) : null;
     const ready = form.supplierId && form.warehouseId && /^[A-Z]{3}$/.test(currency) && (!foreign || (form.exchangeRate !== '' && !rateProblem))
-        && lines.length > 0 && lines.every(lineReady);
-    const totals = orderTotals(lines, currencyDecimals(currency));
+        && lines.length > 0 && lines.every((l) => lineReady(l, units));
 
     async function onSubmit(event) {
         event.preventDefault();
@@ -104,13 +83,7 @@ export default function OrderForm({ company, order, onCancel, onSaved }) {
             orderDate: form.orderDate || null,
             expectedDate: form.expectedDate || null,
             note: form.note.trim() || null,
-            lines: lines.map((l) => ({
-                productId: l.product.id,
-                description: l.description.trim() || null,
-                quantity: l.quantity.trim(),
-                unitPrice: l.unitPrice.trim(),
-                taxPercent: l.taxPercent.trim(),
-            })),
+            lines: lines.map(lineBody),
         };
         try {
             onSaved(order
@@ -127,7 +100,7 @@ export default function OrderForm({ company, order, onCancel, onSaved }) {
 
     return (
         <form onSubmit={onSubmit} className="grid gap-6">
-            <Card className="grid gap-4 p-5 sm:grid-cols-2">
+            <Card className="grid items-start gap-4 p-5 sm:grid-cols-2">
                 <div className="grid content-start gap-2">
                     <SelectField label="Supplier" required value={form.supplierId} onChange={chooseSupplier}>
                         <option value="" disabled>Choose a supplier</option>
@@ -152,35 +125,7 @@ export default function OrderForm({ company, order, onCancel, onSaved }) {
                 <TextAreaField label="Note (optional)" className="sm:col-span-2" maxLength={1000} value={form.note} onChange={set('note')} />
             </Card>
 
-            <Card className="p-5">
-                <h2 className="mb-4 font-semibold text-slate-900">Lines</h2>
-                <ol className="grid gap-4">
-                    {lines.map((l, i) => {
-                        const problem = problems(l);
-                        return (
-                            <li key={l.key} className="grid items-start gap-3 rounded-xl border border-slate-200 p-4 sm:grid-cols-[minmax(0,2fr)_1fr_1fr_6rem_auto]">
-                                <ProductPicker companyId={company.id} label={`Product ${i + 1}`} value={l.product} onChange={(product) => setLine(l.key, { product })} />
-                                <TextField label={`Quantity${l.product ? ` (${l.product.uomCode})` : ''}`} required inputMode="decimal" autoComplete="off" value={l.quantity}
-                                           onChange={(e) => setLine(l.key, { quantity: e.target.value })} hint={problem.quantity} />
-                                <TextField label="Unit price" required inputMode="decimal" autoComplete="off" value={l.unitPrice}
-                                           onChange={(e) => setLine(l.key, { unitPrice: e.target.value })} hint={problem.unitPrice ?? 'Before tax'} />
-                                <TextField label="Tax %" required inputMode="decimal" autoComplete="off" value={l.taxPercent}
-                                           onChange={(e) => setLine(l.key, { taxPercent: e.target.value })} hint={problem.taxPercent} />
-                                <Button variant="ghost" icon={Trash2} className="sm:mt-6" aria-label={`Remove line ${i + 1}`} disabled={lines.length === 1}
-                                        onClick={() => setLines((rows) => rows.filter((x) => x.key !== l.key))} />
-                            </li>
-                        );
-                    })}
-                </ol>
-                <div className="mt-4 flex flex-wrap items-start justify-between gap-4">
-                    <Button variant="secondary" icon={Plus} disabled={lines.length >= 200} onClick={() => setLines((rows) => [...rows, blankLine()])}>Add line</Button>
-                    <dl className="grid grid-cols-[auto_auto] gap-x-6 gap-y-1 text-right text-sm tabular-nums">
-                        <dt className="text-slate-500">Net</dt><dd className="font-mono">{groupDigits(totals.net)}</dd>
-                        <dt className="text-slate-500">Tax</dt><dd className="font-mono">{groupDigits(totals.tax)}</dd>
-                        <dt className="font-semibold">Total {currency}</dt><dd className="font-mono font-semibold">{groupDigits(totals.total)}</dd>
-                    </dl>
-                </div>
-            </Card>
+            <OrderLines companyId={company.id} units={units} currency={currency} lines={lines} setLines={setLines} />
 
             <ErrorText>{error}</ErrorText>
             <div className="flex justify-end gap-2">

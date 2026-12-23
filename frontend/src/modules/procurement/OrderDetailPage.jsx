@@ -6,12 +6,12 @@ import Button from '@/components/Button.jsx';
 import Card from '@/components/Card.jsx';
 import ConfirmDialog from '@/components/ConfirmDialog.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
-import Modal from '@/components/Modal.jsx';
+import Fact from '@/components/Fact.jsx';
 import PageHeader from '@/components/PageHeader.jsx';
 import Skeleton from '@/components/Skeleton.jsx';
-import TextField from '@/components/TextField.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
 import { useToast } from '@/hooks/useToast.js';
+import EndOrderModal from '@/modules/documents/EndOrderModal.jsx';
 import OrderForm from '@/modules/procurement/OrderForm.jsx';
 import OrderStatus from '@/modules/procurement/OrderStatus.jsx';
 import { getOrder, orderAction } from '@/modules/procurement/procurementApi.js';
@@ -24,49 +24,6 @@ const ENDINGS = {
     cancel: { title: 'Cancel this order?', description: 'Nothing can be received against a cancelled order.', action: 'Cancel order', done: 'Order cancelled' },
     close: { title: 'Close this order?', description: 'Nothing more will be received, even if some items came up short.', action: 'Close order', done: 'Order closed' },
 };
-
-function EndOrderModal({ kind, order, onClose, onDone }) {
-    const config = ENDINGS[kind];
-    const [reason, setReason] = useState('');
-    const [saving, setSaving] = useState(false);
-    const [error, setError] = useState(null);
-
-    async function onSubmit(event) {
-        event.preventDefault();
-        setSaving(true);
-        setError(null);
-        try {
-            onDone(await orderAction(order.companyId, order.id, kind, { version: order.version, reason: reason.trim() }), config.done);
-        } catch (err) {
-            setError(describeError(err));
-            setSaving(false);
-        }
-    }
-
-    return (
-        <Modal onClose={onClose} title={config.title} description={config.description}
-               footer={(
-                   <>
-                       <Button variant="secondary" onClick={onClose}>Go back</Button>
-                       <Button variant="danger" type="submit" form="end-order" loading={saving} disabled={!reason.trim()}>{config.action}</Button>
-                   </>
-               )}>
-            <form id="end-order" onSubmit={onSubmit} className="grid gap-4">
-                <TextField label="Reason" required maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} hint="Kept on record." />
-                <ErrorText>{error}</ErrorText>
-            </form>
-        </Modal>
-    );
-}
-
-function Fact({ label, children }) {
-    return (
-        <div>
-            <dt className="text-xs font-medium uppercase tracking-wider text-slate-500">{label}</dt>
-            <dd className="mt-1 text-sm text-slate-900">{children}</dd>
-        </div>
-    );
-}
 
 export default function OrderDetailPage() {
     const { companyId, orderId } = useParams();
@@ -262,7 +219,10 @@ export default function OrderDetailPage() {
                 <ReceiveModal order={order} onClose={() => setDialog(null)}
                               onSaved={(message) => { setDialog(null); toast.success(message); setReloadKey((k) => k + 1); }} />
             )}
-            {ENDINGS[dialog] && <EndOrderModal kind={dialog} order={order} onClose={() => setDialog(null)} onDone={changed} />}
+            {ENDINGS[dialog] && (
+                <EndOrderModal {...ENDINGS[dialog]} onClose={() => setDialog(null)}
+                               submit={async (reason) => changed(await orderAction(companyId, orderId, dialog, { version: order.version, reason }), ENDINGS[dialog].done)} />
+            )}
         </div>
     );
 }

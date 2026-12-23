@@ -50,6 +50,7 @@ public class StockService {
 
     private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
     private static final String NON_NEGATIVE = "stock_balances_non_negative";
+    private static final String RESERVED_COVERED = "stock_balances_reserved_covered";
     private static final Set<String> TYPES = Set.of("RECEIPT", "ISSUE", "ADJUSTMENT", "TRANSFER_OUT", "TRANSFER_IN");
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_PAGE = 100_000;
@@ -170,9 +171,9 @@ public class StockService {
 
     // ================= posting for other modules =================
 
-    /** Can this much of this product be received into stock? Returns the quantity at the unit's precision. */
+    /** May a document order or receive this much? Archived products are refused. Returns it at the unit's precision. */
     @Transactional(readOnly = true)
-    public BigDecimal checkReceivable(UUID companyId, UUID productId, BigDecimal quantity) {
+    public BigDecimal checkOrderable(UUID companyId, UUID productId, BigDecimal quantity) {
         return checkForDocument(companyId, productId, quantity, true);
     }
 
@@ -182,9 +183,9 @@ public class StockService {
         return checkForDocument(companyId, productId, quantity, false);
     }
 
-    private BigDecimal checkForDocument(UUID companyId, UUID productId, BigDecimal quantity, boolean receiving) {
+    private BigDecimal checkForDocument(UUID companyId, UUID productId, BigDecimal quantity, boolean requireActive) {
         UUID tenant = ContextHolder.requireTenant().tenantId();
-        ProductView product = stockableProduct(tenant, companyId, productId, receiving);
+        ProductView product = stockableProduct(tenant, companyId, productId, requireActive);
         UomView unit = inventory.findUnit(tenant, product.baseUomId()).orElseThrow();
         return checkQuantity(quantity, unit.decimalPlaces(), false);
     }
@@ -231,6 +232,65 @@ public class StockService {
         }
     }
 
+    // ================= reservations for other modules =================
+
+    /** What one document line would like to hold. */
+    public record ReservationRequest(UUID lineId, UUID productId, BigDecimal quantity) {}
+
+    /** What one document line holds. */
+    public record Reservation(UUID lineId, UUID productId, UUID warehouseId, BigDecimal quantity) {}
+
+    /** id is the shipment's own line; reservedLineId is the line that holds the stock. */
+    public record ReservedShipmentLine(UUID id, UUID reservedLineId, UUID productId, BigDecimal quantity) {}
+
+    /**
+     * Holds as much of each line as is free, which may be less than asked or nothing. Free stock is read under a row
+     * lock, so two documents can never be promised the same units. The caller must hold a lock on its document.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void reserveForDocument(UUID companyId, UUID warehouseId, String sourceType, UUID sourceId,
+                                   List<ReservationRequest> requests) {
+        UUID tenant = ContextHolder.requireTenant().tenantId();
+        List<ReservationRequest> ordered = requests.stream()
+                .sorted(Comparator.comparing((ReservationRequest l) -> l.productId().toString())).toList();
+        for (ReservationRequest line : ordered) {
+            BigDecimal held = stock.lockAvailable(tenant, companyId, line.productId(), warehouseId)
+                    .orElse(BigDecimal.ZERO).min(line.quantity());
+            if (held.signum() > 0) {
+                stock.addReserved(tenant, companyId, line.productId(), warehouseId, held);
+                stock.addReservation(tenant, companyId, line.productId(), warehouseId, sourceType, sourceId, line.lineId(), held);
+            }
+        }
+    }
+
+    /** Lets go of everything a document still holds. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void releaseForDocument(UUID companyId, String sourceType, UUID sourceId) {
+        UUID tenant = ContextHolder.requireTenant().tenantId();
+        for (Reservation r : stock.reservations(tenant, sourceType, sourceId)) {
+            stock.addReserved(tenant, companyId, r.productId(), r.warehouseId(), r.quantity().negate());
+            stock.reduceReservation(tenant, sourceType, r.lineId(), r.quantity());
+        }
+    }
+
+    /** Issues stock out of what a document holds. The caller has checked that each line holds enough. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void shipReserved(UUID companyId, UUID warehouseId, DocumentSource shipment, String reservedFor,
+                             Instant occurredAt, List<ReservedShipmentLine> lines) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        UUID tenant = ctx.tenantId();
+        Instant when = occurredAt(occurredAt);
+        List<ReservedShipmentLine> ordered = lines.stream()
+                .sorted(Comparator.comparing((ReservedShipmentLine l) -> l.productId().toString())).toList();
+        for (ReservedShipmentLine line : ordered) {
+            stock.insertDocumentMovement(tenant, companyId, line.productId(), warehouseId, "ISSUE", line.quantity().negate(),
+                    null, shipment.type(), shipment.id(), line.id(), shipment.number(), when, ctx.userId(),
+                    MDC.get(RequestIdFilter.MDC_KEY));
+            stock.decreaseReserved(tenant, companyId, line.productId(), warehouseId, line.quantity());
+            stock.reduceReservation(tenant, reservedFor, line.reservedLineId(), line.quantity());
+        }
+    }
+
     private void applyBalance(UUID tenant, UUID companyId, UUID productId, UUID warehouseId, BigDecimal delta) {
         try {
             if (delta.signum() > 0) {
@@ -242,6 +302,9 @@ public class StockService {
             String cause = e.getMostSpecificCause().getMessage();
             if (cause != null && cause.contains(NON_NEGATIVE)) {
                 throw insufficientStock();
+            }
+            if (cause != null && cause.contains(RESERVED_COVERED)) {
+                throw new BusinessRuleException(HttpStatus.CONFLICT, "stock_reserved");
             }
             throw e;
         }

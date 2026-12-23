@@ -3,6 +3,7 @@ package com.stanford.erp.procurement;
 import com.stanford.erp.identity.PermissionService;
 import com.stanford.erp.organization.OrganizationService;
 import com.stanford.erp.platform.audit.AuditService;
+import com.stanford.erp.platform.document.PartyFields;
 import com.stanford.erp.platform.tenancy.ContextHolder;
 import com.stanford.erp.platform.tenancy.RequestContext;
 import com.stanford.erp.platform.web.BusinessRuleException;
@@ -14,7 +15,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Set;
 import java.util.UUID;
-import java.util.regex.Pattern;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -25,9 +25,6 @@ public class SupplierService {
     private static final Set<String> STATUS_FILTERS = Set.of("ACTIVE", "ARCHIVED", "ALL");
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_PAGE = 100_000;
-    private static final Pattern EMAIL = Pattern.compile("^[^@\\s]+@[^@\\s]+\\.[^@\\s]+$");
-    private static final Pattern PHONE = Pattern.compile("^[0-9+()\\-.\\s]{3,40}$");
-    private static final Pattern TAX_PIN = Pattern.compile("^[A-Z0-9]{5,20}$");
 
     private final SupplierRepository repo;
     private final PermissionService permissions;
@@ -92,39 +89,12 @@ public class SupplierService {
     private record Fields(String email, String phone, String taxPin, String address, String currency) {}
 
     private static Fields fields(String email, String phone, String taxPin, String address, String currency) {
-        return new Fields(email(email), phone(phone), taxPin(taxPin), blankToNull(address), currency(currency));
-    }
-
-    private static String email(String raw) {
-        String value = blankToNull(raw);
-        if (value != null && !EMAIL.matcher(value).matches()) {
-            throw bad("invalid_email");
-        }
-        return value;
-    }
-
-    private static String phone(String raw) {
-        String value = blankToNull(raw);
-        if (value != null && !PHONE.matcher(value).matches()) {
-            throw bad("invalid_phone");
-        }
-        return value;
-    }
-
-    private static String taxPin(String raw) {
-        String value = blankToNull(raw);
-        if (value == null) {
-            return null;
-        }
-        value = value.replace(" ", "").toUpperCase(Locale.ROOT);
-        if (!TAX_PIN.matcher(value).matches()) {
-            throw bad("invalid_tax_pin");
-        }
-        return value;
+        return new Fields(PartyFields.email(email), PartyFields.phone(phone), PartyFields.taxPin(taxPin),
+                PartyFields.blankToNull(address), currency(currency));
     }
 
     private static String currency(String raw) {
-        String value = blankToNull(raw);
+        String value = PartyFields.blankToNull(raw);
         if (value == null) {
             return null;
         }
@@ -133,10 +103,6 @@ public class SupplierService {
             throw bad("invalid_currency");
         }
         return value;
-    }
-
-    private static String blankToNull(String s) {
-        return s == null || s.isBlank() ? null : s.trim();
     }
 
     private static BusinessRuleException bad(String code) {

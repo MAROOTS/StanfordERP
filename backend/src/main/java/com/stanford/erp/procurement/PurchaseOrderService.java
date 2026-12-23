@@ -1,7 +1,7 @@
 package com.stanford.erp.procurement;
 
-import static com.stanford.erp.procurement.RequestFingerprint.number;
-import static com.stanford.erp.procurement.RequestFingerprint.text;
+import static com.stanford.erp.platform.document.RequestFingerprint.number;
+import static com.stanford.erp.platform.document.RequestFingerprint.text;
 
 import com.stanford.erp.identity.PermissionService;
 import com.stanford.erp.inventory.StockService;
@@ -11,6 +11,11 @@ import com.stanford.erp.organization.OrganizationDtos.CompanyRef;
 import com.stanford.erp.organization.OrganizationDtos.WarehouseRef;
 import com.stanford.erp.organization.OrganizationService;
 import com.stanford.erp.platform.audit.AuditService;
+import com.stanford.erp.platform.document.Decimals;
+import com.stanford.erp.platform.document.DocumentNumbers;
+import com.stanford.erp.platform.document.ExchangeTerms;
+import com.stanford.erp.platform.document.LineAmounts;
+import com.stanford.erp.platform.document.RequestFingerprint;
 import com.stanford.erp.platform.tenancy.ContextHolder;
 import com.stanford.erp.platform.tenancy.RequestContext;
 import com.stanford.erp.platform.web.BusinessRuleException;
@@ -40,7 +45,6 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
@@ -66,8 +70,6 @@ public class PurchaseOrderService {
             Set.of("DRAFT", "APPROVED", "PARTIALLY_RECEIVED", "RECEIVED", "CLOSED", "CANCELLED");
     private static final Set<String> OPEN = Set.of("APPROVED", "PARTIALLY_RECEIVED");
     private static final BigDecimal HUNDRED = new BigDecimal(100);
-    private static final BigDecimal MAX_PRICE = new BigDecimal("999999999999");
-    private static final BigDecimal MAX_RATE = new BigDecimal("999999999");
     private static final int COST_SCALE = 10;
     private static final int MAX_PAGE_SIZE = 100;
     private static final int MAX_PAGE = 100_000;
@@ -75,17 +77,19 @@ public class PurchaseOrderService {
     private final PurchaseOrderRepository repo;
     private final GoodsReturnRepository returns;
     private final SupplierRepository suppliers;
+    private final DocumentNumbers numbers;
     private final StockService stock;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
     public PurchaseOrderService(PurchaseOrderRepository repo, GoodsReturnRepository returns, SupplierRepository suppliers,
-                                StockService stock, OrganizationService organization, PermissionService permissions,
+                                DocumentNumbers numbers, StockService stock, OrganizationService organization, PermissionService permissions,
                                 AuditService audit) {
         this.repo = repo;
         this.returns = returns;
         this.suppliers = suppliers;
+        this.numbers = numbers;
         this.stock = stock;
         this.organization = organization;
         this.permissions = permissions;
@@ -108,7 +112,7 @@ public class PurchaseOrderService {
         RequestContext ctx = ContextHolder.requireTenant();
         permissions.require(ProcurementPermissions.SETTINGS_MANAGE);
         organization.requireCompany(companyId);
-        BigDecimal percent = decimal(r.overReceiptPercent(), HUNDRED, 2, "invalid_tolerance");
+        BigDecimal percent = Decimals.checked(r.overReceiptPercent(), HUNDRED, 2, "invalid_tolerance");
         SettingsView before = repo.settings(ctx.tenantId(), companyId);
         if (repo.saveSettings(ctx.tenantId(), companyId, ctx.userId(), r.allowSelfApproval(), percent, r.version()) == 0) {
             throw conflict("stale_version");
@@ -169,7 +173,7 @@ public class PurchaseOrderService {
         }
 
         Checked c = check(tenant, company, r.content());
-        String number = repo.nextNumber(tenant, companyId, "PO", company.today().getYear());
+        String number = numbers.next(tenant, companyId, "PO", company.today().getYear());
         UUID id = repo.insert(tenant, companyId, ctx.userId(), number, c.supplierId(), c.warehouseId(), c.currency(),
                 c.rate(), c.orderDate(), c.expectedDate(), c.note(), r.idempotencyKey(), hash);
         repo.replaceLines(tenant, companyId, id, c.lines());
@@ -201,24 +205,9 @@ public class PurchaseOrderService {
         requireActive(supplier);
         requireActiveWarehouse(company.id(), r.warehouseId());
 
-        String currency = blankToNull(r.currency());
-        if (currency == null) {
-            currency = supplier.currency() == null ? company.baseCurrency() : supplier.currency();
-        }
-        currency = currency.toUpperCase(Locale.ROOT);
-        if (Decimals.currencyDecimals(currency) < 0) {
-            throw bad("invalid_currency");
-        }
-        BigDecimal rate = BigDecimal.ONE;
-        if (!currency.equals(company.baseCurrency())) {
-            if (r.exchangeRate() == null) {
-                throw bad("exchange_rate_required");
-            }
-            rate = decimal(r.exchangeRate(), MAX_RATE, 10, "invalid_exchange_rate");
-            if (rate.signum() == 0) {
-                throw bad("invalid_exchange_rate");
-            }
-        }
+        ExchangeTerms terms = ExchangeTerms.resolve(r.currency(),
+                supplier.currency() == null ? company.baseCurrency() : supplier.currency(), company.baseCurrency(),
+                r.exchangeRate());
         LocalDate orderDate = r.orderDate() == null ? company.today() : r.orderDate();
         if (r.expectedDate() != null && r.expectedDate().isBefore(orderDate)) {
             throw bad("invalid_expected_date");
@@ -226,14 +215,12 @@ public class PurchaseOrderService {
 
         List<NewLine> lines = new ArrayList<>();
         for (OrderLineRequest l : r.lines()) {
-            BigDecimal quantity = stock.checkReceivable(company.id(), l.productId(), l.quantity());
-            BigDecimal price = decimal(l.unitPrice(), MAX_PRICE, 6, "invalid_price");
-            BigDecimal tax = decimal(l.taxPercent(), HUNDRED, 4, "invalid_tax");
-            BigDecimal net = Decimals.round(quantity.multiply(price), currency);
-            lines.add(new NewLine(l.productId(), blankToNull(l.description()), quantity, price, tax, net,
-                    Decimals.round(net.multiply(tax).divide(HUNDRED), currency)));
+            BigDecimal quantity = stock.checkOrderable(company.id(), l.productId(), l.quantity());
+            LineAmounts m = LineAmounts.of(quantity, l.unitPrice(), l.taxPercent(), terms.currency());
+            lines.add(new NewLine(l.productId(), blankToNull(l.description()), quantity, m.unitPrice(), m.taxPercent(),
+                    m.net(), m.tax()));
         }
-        return new Checked(supplier.id(), r.warehouseId(), currency, rate, orderDate, r.expectedDate(),
+        return new Checked(supplier.id(), r.warehouseId(), terms.currency(), terms.rate(), orderDate, r.expectedDate(),
                 blankToNull(r.note()), lines);
     }
 
@@ -317,7 +304,7 @@ public class PurchaseOrderService {
         requireActiveWarehouse(companyId, r.warehouseId());
         Map<UUID, Line> lines = repo.lines(tenant, orderId).stream().collect(Collectors.toMap(Line::id, Function.identity()));
 
-        String number = repo.nextNumber(tenant, companyId, "GRN", company.today().getYear());
+        String number = numbers.next(tenant, companyId, "GRN", company.today().getYear());
         Instant receivedAt = r.receivedAt() == null ? Instant.now() : r.receivedAt();
         UUID receiptId = repo.insertReceipt(tenant, companyId, ctx.userId(), number, orderId, r.warehouseId(), receivedAt,
                 blankToNull(r.deliveryNote()), blankToNull(r.note()), r.idempotencyKey(), hash);
@@ -328,7 +315,7 @@ public class PurchaseOrderService {
             if (line == null) {
                 throw bad("unknown_order_line");
             }
-            BigDecimal quantity = stock.checkReceivable(companyId, line.productId(), requested.quantity());
+            BigDecimal quantity = stock.checkOrderable(companyId, line.productId(), requested.quantity());
             if (line.received().add(quantity).compareTo(line.maxReceivable()) > 0) {
                 throw conflict("over_receipt");
             }
@@ -392,14 +379,6 @@ public class PurchaseOrderService {
         if (!"ACTIVE".equals(w.status())) {
             throw bad("warehouse_archived");
         }
-    }
-
-    /** Zero up to max, with at most this many decimals. */
-    private static BigDecimal decimal(BigDecimal value, BigDecimal max, int decimals, String error) {
-        if (value.signum() < 0 || value.compareTo(max) > 0 || value.stripTrailingZeros().scale() > decimals) {
-            throw bad(error);
-        }
-        return value;
     }
 
     // ================= idempotency =================

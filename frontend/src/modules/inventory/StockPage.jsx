@@ -208,7 +208,7 @@ export default function StockPage() {
                         <table className="w-full text-left text-sm">
                             <thead className="bg-slate-50/70 text-xs uppercase tracking-wider text-slate-500">
                             <tr><th className="px-5 py-3 font-semibold">SKU</th><th className="px-5 py-3 font-semibold">Product</th>
-                                <th className="px-5 py-3 font-semibold">Warehouse</th><th className="px-5 py-3 text-right font-semibold">On hand</th></tr>
+                                <th className="px-5 py-3 font-semibold">Warehouse</th>{['On hand', 'Reserved', 'Available'].map((h) => <th key={h} className="px-5 py-3 text-right font-semibold">{h}</th>)}</tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                             {data.items.map((b) => (
@@ -219,6 +219,8 @@ export default function StockPage() {
                                     <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-900">
                                         {b.onHand} <span className="text-xs text-slate-400">{b.uomCode}</span>
                                     </td>
+                                    <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-500">{b.reserved}</td>
+                                    <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-900">{b.available}</td>
                                 </tr>
                             ))}
                             </tbody>
