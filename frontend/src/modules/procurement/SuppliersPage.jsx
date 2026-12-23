@@ -96,7 +96,7 @@ export default function SuppliersPage() {
 
     return (
         <div>
-            <PageHeader title="Suppliers" description="Who a company buys from. Nothing here receives stock yet." actions={newButton} />
+            <PageHeader title="Suppliers" description="Who a company buys from." actions={newButton} />
 
             <div className="mb-4 flex flex-wrap items-center gap-3">
                 {companies.length > 1 && (

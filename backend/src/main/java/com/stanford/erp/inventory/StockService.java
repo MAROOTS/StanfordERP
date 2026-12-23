@@ -32,6 +32,7 @@ import org.slf4j.MDC;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.HttpStatus;
 import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Propagation;
 import org.springframework.transaction.annotation.Transactional;
 
 @Service
@@ -40,6 +41,12 @@ public class StockService {
     public record PostResult(MovementView movement, boolean replayed) {}
 
     public record TransferResult(TransferView transfer, boolean replayed) {}
+
+    /** The business document behind a movement, such as a goods receipt. */
+    public record DocumentSource(String type, UUID id, String number) {}
+
+    /** unitCost is per base unit, in the company's base currency, excluding tax. */
+    public record DocumentLine(UUID id, UUID productId, BigDecimal quantity, BigDecimal unitCost) {}
 
     private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
     private static final String NON_NEGATIVE = "stock_balances_non_negative";
@@ -159,6 +166,38 @@ public class StockService {
 
         return new TransferResult(new TransferView(transferId,
                 stock.findMovement(tenant, outId).orElseThrow(), stock.findMovement(tenant, inId).orElseThrow()), false);
+    }
+
+    // ================= posting for other modules =================
+
+    /** Can this much of this product be received into stock? Returns the quantity at the unit's precision. */
+    @Transactional(readOnly = true)
+    public BigDecimal checkReceivable(UUID companyId, UUID productId, BigDecimal quantity) {
+        UUID tenant = ContextHolder.requireTenant().tenantId();
+        ProductView product = stockableProduct(tenant, companyId, productId, true);
+        UomView unit = inventory.findUnit(tenant, product.baseUomId()).orElseThrow();
+        return checkQuantity(quantity, unit.decimalPlaces(), false);
+    }
+
+    /**
+     * Posts a document's lines to the ledger inside the document's own transaction, so both commit or neither does.
+     * The calling module checks its own permission and passes quantities from checkReceivable.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void receiveForDocument(UUID companyId, UUID warehouseId, DocumentSource source, Instant occurredAt,
+                                   List<DocumentLine> lines) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        Instant when = occurredAt(occurredAt);
+        WarehouseRef warehouse = warehouse(companyId, warehouseId, true);
+        // Balance rows are locked in product order, so two documents with the same products cannot deadlock.
+        List<DocumentLine> ordered = lines.stream()
+                .sorted(Comparator.comparing((DocumentLine l) -> l.productId().toString())).toList();
+        for (DocumentLine line : ordered) {
+            stock.insertDocumentReceipt(ctx.tenantId(), companyId, line.productId(), warehouse.id(), line.quantity(),
+                    line.unitCost(), source.type(), source.id(), line.id(), source.number(), when, ctx.userId(),
+                    MDC.get(RequestIdFilter.MDC_KEY));
+            applyBalance(ctx.tenantId(), companyId, line.productId(), warehouse.id(), line.quantity());
+        }
     }
 
     private void applyBalance(UUID tenant, UUID companyId, UUID productId, UUID warehouseId, BigDecimal delta) {

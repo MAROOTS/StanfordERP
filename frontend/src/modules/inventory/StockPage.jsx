@@ -232,7 +232,7 @@ export default function StockPage() {
                             <thead className="bg-slate-50/70 text-xs uppercase tracking-wider text-slate-500">
                             <tr>{['When', 'Type', 'Product', 'Warehouse'].map((h) => <th key={h} className="px-5 py-3 font-semibold">{h}</th>)}
                                 <th className="px-5 py-3 text-right font-semibold">Quantity</th>
-                                <th className="px-5 py-3 font-semibold">Note</th><th className="px-5 py-3 font-semibold">By</th></tr>
+                                <th className="px-5 py-3 font-semibold">Document or note</th><th className="px-5 py-3 font-semibold">By</th></tr>
                             </thead>
                             <tbody className="divide-y divide-slate-100">
                             {data.items.map((m) => (
@@ -244,7 +244,7 @@ export default function StockPage() {
                                     <td className={`px-5 py-3.5 text-right font-mono tabular-nums ${m.quantity.startsWith('-') ? 'text-rose-600' : 'text-emerald-600'}`}>
                                         {m.quantity.startsWith('-') ? m.quantity : `+${m.quantity}`}
                                     </td>
-                                    <td className="max-w-xs truncate px-5 py-3.5 text-slate-500">{m.note ?? '–'}</td>
+                                    <td className="max-w-xs truncate px-5 py-3.5 text-slate-500">{m.sourceNumber ?? m.note ?? '–'}</td>
                                     <td className="px-5 py-3.5 text-slate-600">{m.createdBy}</td>
                                 </tr>
                             ))}

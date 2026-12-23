@@ -33,7 +33,8 @@ public final class StockDtos {
     public record MovementView(UUID id, UUID productId, String sku, String productName,
                                UUID warehouseId, String warehouseCode, String warehouseName,
                                String type, String quantity, UUID transferId, String note,
-                               Instant occurredAt, Instant createdAt, String createdBy) {}
+                               Instant occurredAt, Instant createdAt, String createdBy,
+                               String sourceType, UUID sourceId, String sourceNumber) {}
 
     public record TransferView(UUID transferId, MovementView out, MovementView in) {}
 

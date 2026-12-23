@@ -125,6 +125,14 @@ public class OrganizationService {
         return () -> new ResponseStatusException(HttpStatus.NOT_FOUND);
     }
 
+    /** For other modules, like requireCompany, when they also need the company's currency or time zone. */
+    @Transactional(readOnly = true)
+    public OrganizationDtos.CompanyRef companyRef(UUID companyId) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        CompanyView c = repo.findCompany(ctx.tenantId(), companyId).orElseThrow(notFound());
+        return new OrganizationDtos.CompanyRef(c.id(), c.baseCurrency(), c.timezone());
+    }
+
     /** For other modules: confirms the company exists in the current tenant (RLS hides other tenants'). No permission check. */
     @Transactional(readOnly = true)
     public void requireCompany(UUID companyId) {

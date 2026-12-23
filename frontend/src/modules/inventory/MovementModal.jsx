@@ -6,6 +6,7 @@ import TextField, { SelectField } from '@/components/TextField.jsx';
 import { postAdjustment, postIssue, postReceipt, postTransfer } from '@/modules/inventory/inventoryApi.js';
 import ProductPicker from '@/modules/inventory/ProductPicker.jsx';
 import { describeError } from '@/utils/errors.js';
+import { newKey } from '@/utils/idempotency.js';
 import { checkQuantity } from '@/utils/quantity.js';
 
 const MODES = {
@@ -14,9 +15,6 @@ const MODES = {
     adjustment: { title: 'Adjust stock', description: 'Correct a quantity after a count. A reason is required and is kept on record.', action: 'Adjust', post: postAdjustment },
     transfer: { title: 'Transfer stock', description: 'Move stock between two warehouses of the same company.', action: 'Transfer', post: postTransfer },
 };
-
-// One key per opened dialog: if the request is repeated (double click, network retry) the server posts it once.
-const newKey = () => globalThis.crypto?.randomUUID?.() ?? `k-${Date.now()}-${Math.random().toString(36).slice(2)}`;
 
 export default function MovementModal({ mode, company, warehouses, units, onClose, onSaved }) {
     const config = MODES[mode];

@@ -25,7 +25,8 @@ public class StockRepository {
     private static final String MOVEMENT_SELECT = """
             select m.id, m.product_id, p.sku, p.name as product_name, m.warehouse_id, w.code as warehouse_code,
                    w.name as warehouse_name, m.movement_type, m.quantity, u.decimal_places, m.transfer_id, m.note,
-                   m.occurred_at, m.created_at, usr.display_name as created_by
+                   m.occurred_at, m.created_at, usr.display_name as created_by, m.source_type, m.source_id,
+                   m.source_number
             from inventory.stock_movements m
             join inventory.products p on p.id = m.product_id and p.tenant_id = m.tenant_id
             join inventory.units_of_measure u on u.id = p.base_uom_id and u.tenant_id = p.tenant_id
@@ -40,7 +41,8 @@ public class StockRepository {
             display(rs.getBigDecimal("quantity"), rs.getInt("decimal_places")),
             rs.getObject("transfer_id", UUID.class), rs.getString("note"),
             rs.getObject("occurred_at", OffsetDateTime.class).toInstant(),
-            rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("created_by"));
+            rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("created_by"),
+            rs.getString("source_type"), rs.getObject("source_id", UUID.class), rs.getString("source_number"));
 
     private static final RowMapper<BalanceView> BALANCE = (rs, i) -> new BalanceView(
             rs.getObject("product_id", UUID.class), rs.getString("sku"), rs.getString("product_name"),
@@ -110,6 +112,20 @@ public class StockRepository {
                 returning id
                 """, UUID.class, tenantId, companyId, productId, warehouseId, type, signedQuantity, transferId, note,
                 idempotencyKey, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
+    }
+
+    /** A receipt caused by a document. The unique source line means it can only ever be posted once. */
+    public void insertDocumentReceipt(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId,
+                                      BigDecimal quantity, BigDecimal unitCost, String sourceType, UUID sourceId,
+                                      UUID sourceLineId, String sourceNumber, Instant occurredAt, UUID userId,
+                                      String requestId) {
+        jdbc.update("""
+                insert into inventory.stock_movements
+                  (tenant_id, company_id, product_id, warehouse_id, movement_type, quantity, unit_cost, source_type,
+                   source_id, source_line_id, source_number, occurred_at, created_by, request_id)
+                values (?, ?, ?, ?, 'RECEIPT', ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, tenantId, companyId, productId, warehouseId, quantity, unitCost, sourceType, sourceId, sourceLineId,
+                sourceNumber, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
     }
 
     public Optional<MovementView> findMovement(UUID tenantId, UUID id) {

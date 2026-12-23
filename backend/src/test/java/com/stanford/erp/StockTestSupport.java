@@ -5,8 +5,15 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.Callable;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.BeforeEach;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.http.MediaType;
@@ -111,6 +118,38 @@ abstract class StockTestSupport extends AbstractPostgresTest {
                 admin, tenantA, null).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         List<String> found = JsonPath.read(body, "$.items[?(@.productId=='" + productId + "')].onHand");
         return found.isEmpty() ? "none" : found.get(0);
+    }
+
+    // ---------------- parallel requests ----------------
+
+    /** Starts every job at the same moment and returns the status each one got. */
+    List<Integer> inParallel(List<Callable<Integer>> jobs) throws Exception {
+        ExecutorService pool = Executors.newFixedThreadPool(jobs.size());
+        try {
+            CountDownLatch ready = new CountDownLatch(jobs.size());
+            CountDownLatch go = new CountDownLatch(1);
+            List<Future<Integer>> futures = new ArrayList<>();
+            for (Callable<Integer> job : jobs) {
+                futures.add(pool.submit(() -> {
+                    ready.countDown();
+                    go.await();
+                    return job.call();
+                }));
+            }
+            ready.await();
+            go.countDown();
+            List<Integer> statuses = new ArrayList<>();
+            for (Future<Integer> f : futures) {
+                statuses.add(f.get(120, TimeUnit.SECONDS));
+            }
+            return statuses;
+        } finally {
+            pool.shutdownNow();
+        }
+    }
+
+    static long count(List<Integer> statuses, int code) {
+        return statuses.stream().filter(s -> s == code).count();
     }
 
     // ---------------- fixtures ----------------
