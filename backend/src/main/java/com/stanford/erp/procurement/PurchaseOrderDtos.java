@@ -1,5 +1,6 @@
 package com.stanford.erp.procurement;
 
+import com.stanford.erp.procurement.GoodsReturnDtos.ReturnView;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -102,8 +103,10 @@ public final class PurchaseOrderDtos {
                                 String taxPercent, String netAmount, String taxAmount, String receivedQuantity,
                                 String outstandingQuantity, String receivableQuantity) {}
 
+    /** returnable: what can still be corrected or returned. */
     public record ReceiptLineView(UUID id, UUID orderLineId, String sku, String productName, String uomCode,
-                                  String quantity, String unitCost) {}
+                                  int decimalPlaces, String quantity, String unitCost, String returnedQuantity,
+                                  String returnableQuantity) {}
 
     public record ReceiptView(UUID id, String number, UUID orderId, UUID warehouseId, String warehouseCode,
                               String warehouseName, Instant receivedAt, String deliveryNote, String note,
@@ -118,7 +121,7 @@ public final class PurchaseOrderDtos {
                             String netTotal, String taxTotal, String total, String baseTotal,
                             Instant createdAt, String createdBy, String approvedBy, Instant approvedAt,
                             boolean selfApproved, String endReason, boolean approvable, long version,
-                            List<OrderLineView> lines, List<ReceiptView> receipts) {}
+                            List<OrderLineView> lines, List<ReceiptView> receipts, List<ReturnView> returns) {}
 
     public record OrderPage(List<OrderSummary> items, int page, int size, boolean hasMore) {}
 }

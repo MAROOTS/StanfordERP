@@ -14,7 +14,8 @@ import org.springframework.test.web.servlet.ResultActions;
 abstract class PurchasingTestSupport extends StockTestSupport {
 
     static final String[] BUYER = {"organization.company.read", "procurement.supplier.read", "procurement.supplier.manage",
-            "procurement.order.read", "procurement.order.manage", "procurement.receipt.post"};
+            "procurement.order.read", "procurement.order.manage", "procurement.receipt.post",
+            "procurement.return.post"};
     static final String[] MANAGER = {"organization.company.read", "procurement.order.read", "procurement.order.manage",
             "procurement.order.approve", "procurement.settings.manage"};
 
@@ -101,6 +102,19 @@ abstract class PurchasingTestSupport extends StockTestSupport {
 
     ResultActions receiveOrder(String orderId, String key, String... lines) throws Exception {
         return call(post(orders(company1) + "/" + orderId + "/receipts"), buyer, tenantA, receiptJson(key, lines));
+    }
+
+    /** kind: CORRECTION or RETURN. extra: more JSON members, each starting with a comma. */
+    ResultActions takeBack(String orderId, int receipt, String kind, String key, String quantity, String extra) throws Exception {
+        String receiptId = read(orderId, "$.receipts[" + receipt + "].id");
+        String lineId = read(orderId, "$.receipts[" + receipt + "].lines[0].id");
+        return call(post(orders(company1) + "/" + orderId + "/receipts/" + receiptId + "/returns"), buyer, tenantA,
+                returnJson(kind, key, lineId, quantity, extra));
+    }
+
+    static String returnJson(String kind, String key, String receiptLineId, String quantity, String extra) {
+        return "{\"kind\":\"" + kind + "\",\"reason\":\"Test reason\",\"idempotencyKey\":\"" + key + "\"" + extra
+                + ",\"lines\":[{\"receiptLineId\":\"" + receiptLineId + "\",\"quantity\":\"" + quantity + "\"}]}";
     }
 
     void settings(boolean selfApproval, String overReceipt, int version) throws Exception {

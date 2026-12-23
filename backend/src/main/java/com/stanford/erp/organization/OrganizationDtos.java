@@ -3,6 +3,8 @@ package com.stanford.erp.organization;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.UUID;
 
 public final class OrganizationDtos {
@@ -35,7 +37,13 @@ public final class OrganizationDtos {
                            UUID branchId, String address) {}
 
     /** What other modules may know about a company. */
-    public record CompanyRef(UUID id, String baseCurrency, String timezone) {}
+    public record CompanyRef(UUID id, String baseCurrency, String timezone) {
+
+        /** The date it is now where the company is. */
+        public LocalDate today() {
+            return LocalDate.now(ZoneId.of(timezone));
+        }
+    }
 
     /** What other modules may know about a warehouse. */
     public record WarehouseRef(UUID id, UUID companyId, String code, String name, String status) {}

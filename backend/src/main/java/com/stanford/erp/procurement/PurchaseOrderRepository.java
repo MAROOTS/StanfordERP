@@ -254,6 +254,20 @@ public class PurchaseOrderRepository {
                 """, status, endReason, userId, tenantId, id);
     }
 
+    /** Follows from the lines: everything has arrived, something has, or nothing has. */
+    public void setReceivingStatus(UUID tenantId, UUID id, UUID userId) {
+        jdbc.update("""
+                update procurement.purchase_orders o
+                   set status = (select case when bool_and(l.received_quantity >= l.quantity) then 'RECEIVED'
+                                             when bool_or(l.received_quantity > 0) then 'PARTIALLY_RECEIVED'
+                                             else 'APPROVED' end
+                                   from procurement.purchase_order_lines l
+                                  where l.tenant_id = o.tenant_id and l.order_id = o.id),
+                       updated_by = ?, updated_at = now(), version = version + 1
+                 where o.tenant_id = ? and o.id = ?
+                """, userId, tenantId, id);
+    }
+
     // ---------------- receipts ----------------
 
     public Optional<Existing> findReceiptByKey(UUID tenantId, String key) {
@@ -287,6 +301,7 @@ public class PurchaseOrderRepository {
                 """, UUID.class, tenantId, companyId, orderId, receiptId, orderLineId, quantity, unitCost);
     }
 
+    /** quantity is negative when goods are taken back. */
     public void addReceived(UUID tenantId, UUID orderLineId, BigDecimal quantity) {
         jdbc.update("""
                 update procurement.purchase_order_lines set received_quantity = received_quantity + ?
@@ -299,7 +314,7 @@ public class PurchaseOrderRepository {
         Map<UUID, List<ReceiptLineView>> lines = new LinkedHashMap<>();
         jdbc.query("""
                 select r.id, r.receipt_id, r.order_line_id, p.sku, p.name, u.code as uom_code, u.decimal_places,
-                       r.quantity, r.unit_cost
+                       r.quantity, r.unit_cost, r.returned_quantity
                 from procurement.goods_receipt_lines r
                 join procurement.purchase_order_lines l on l.id = r.order_line_id and l.tenant_id = r.tenant_id
                 join inventory.products p on p.id = l.product_id and p.tenant_id = l.tenant_id
@@ -308,8 +323,12 @@ public class PurchaseOrderRepository {
                 """, rs -> {
                     lines.computeIfAbsent(uuid(rs, "receipt_id"), k -> new ArrayList<>()).add(new ReceiptLineView(
                             uuid(rs, "id"), uuid(rs, "order_line_id"), rs.getString("sku"), rs.getString("name"),
-                            rs.getString("uom_code"), Decimals.atLeast(rs.getBigDecimal("quantity"), rs.getInt("decimal_places")),
-                            Decimals.plain(rs.getBigDecimal("unit_cost"))));
+                            rs.getString("uom_code"), rs.getInt("decimal_places"),
+                            Decimals.atLeast(rs.getBigDecimal("quantity"), rs.getInt("decimal_places")),
+                            Decimals.plain(rs.getBigDecimal("unit_cost")),
+                            Decimals.atLeast(rs.getBigDecimal("returned_quantity"), rs.getInt("decimal_places")),
+                            Decimals.atLeast(rs.getBigDecimal("quantity").subtract(rs.getBigDecimal("returned_quantity")),
+                                    rs.getInt("decimal_places"))));
                 }, tenantId, orderId);
         return jdbc.query("""
                 select g.*, w.code as warehouse_code, w.name as warehouse_name, u.display_name

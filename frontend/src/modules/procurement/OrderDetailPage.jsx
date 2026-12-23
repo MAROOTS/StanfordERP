@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router-dom';
-import { ArrowLeft, Ban, Check, PackageCheck, Pencil, SquareCheckBig } from 'lucide-react';
+import { ArrowLeft, Ban, Check, PackageCheck, Pencil, SquareCheckBig, Undo2 } from 'lucide-react';
 import Badge from '@/components/Badge.jsx';
 import Button from '@/components/Button.jsx';
 import Card from '@/components/Card.jsx';
@@ -16,6 +16,7 @@ import OrderForm from '@/modules/procurement/OrderForm.jsx';
 import OrderStatus from '@/modules/procurement/OrderStatus.jsx';
 import { getOrder, orderAction } from '@/modules/procurement/procurementApi.js';
 import ReceiveModal from '@/modules/procurement/ReceiveModal.jsx';
+import ReturnModal from '@/modules/procurement/ReturnModal.jsx';
 import { describeError } from '@/utils/errors.js';
 import { groupDigits } from '@/utils/money.js';
 
@@ -75,6 +76,7 @@ export default function OrderDetailPage() {
     const [error, setError] = useState(null);
     const [reloadKey, setReloadKey] = useState(0);
     const [dialog, setDialog] = useState(null);   // approve | receive | cancel | close
+    const [takingBack, setTakingBack] = useState(null);   // { kind, receipt }
     const [editing, setEditing] = useState(false);
     const [approving, setApproving] = useState(false);
 
@@ -205,13 +207,52 @@ export default function OrderDetailPage() {
                             <p className="text-xs text-slate-500">{new Date(r.receivedAt).toLocaleString()} · {r.warehouseCode} · by {r.createdBy}</p>
                         </div>
                         <ul className="mt-2 text-sm text-slate-700">
-                            {r.lines.map((l) => <li key={l.id}>{l.quantity} {l.uomCode} · {l.sku} {l.productName}</li>)}
+                            {r.lines.map((l) => (
+                                <li key={l.id}>
+                                    {l.quantity} {l.uomCode} · {l.sku} {l.productName}
+                                    {Number(l.returnedQuantity) > 0 && <span className="text-rose-600"> ({l.returnedQuantity} taken back)</span>}
+                                </li>
+                            ))}
                         </ul>
                         {(r.deliveryNote || r.note) && <p className="mt-2 text-xs text-slate-500">{[r.deliveryNote && `Delivery note ${r.deliveryNote}`, r.note].filter(Boolean).join(' · ')}</p>}
+                        {can('procurement.return.post') && r.lines.some((l) => Number(l.returnableQuantity) > 0) && (
+                            <div className="mt-3 flex gap-2">
+                                <Button variant="secondary" size="sm" icon={Undo2} onClick={() => setTakingBack({ kind: 'RETURN', receipt: r })}>Return to supplier</Button>
+                                <Button variant="ghost" size="sm" onClick={() => setTakingBack({ kind: 'CORRECTION', receipt: r })}>Correct a mistake</Button>
+                            </div>
+                        )}
                     </Card>
                 ))}
             </div>
 
+            {order.returns.length > 0 && (
+                <>
+                    <h2 className="mb-3 mt-6 font-semibold text-slate-900">Corrections and returns</h2>
+                    <div className="grid gap-3">
+                        {order.returns.map((r) => (
+                            <Card key={r.id} className="p-5">
+                                <div className="flex flex-wrap items-center justify-between gap-2">
+                                    <p className="flex items-center gap-2">
+                                        <span className="font-mono text-xs font-semibold text-slate-700">{r.number}</span>
+                                        <Badge tone={r.kind === 'RETURN' ? 'rose' : 'amber'}>{r.kind === 'RETURN' ? 'Returned to supplier' : 'Correction'}</Badge>
+                                        {r.kind === 'RETURN' && r.reopensOrder && <Badge tone="indigo">Replacement expected</Badge>}
+                                    </p>
+                                    <p className="text-xs text-slate-500">{new Date(r.returnedAt).toLocaleString()} · from {r.receiptNumber} · {r.warehouseCode} · by {r.createdBy}</p>
+                                </div>
+                                <ul className="mt-2 text-sm text-slate-700">
+                                    {r.lines.map((l) => <li key={l.id}>−{l.quantity} {l.uomCode} · {l.sku} {l.productName}</li>)}
+                                </ul>
+                                <p className="mt-2 text-xs text-slate-500">{[r.reason, r.supplierReference && `Supplier reference ${r.supplierReference}`].filter(Boolean).join(' · ')}</p>
+                            </Card>
+                        ))}
+                    </div>
+                </>
+            )}
+
+            {takingBack && (
+                <ReturnModal kind={takingBack.kind} receipt={takingBack.receipt} order={order} onClose={() => setTakingBack(null)}
+                             onSaved={(message) => { setTakingBack(null); toast.success(message); setReloadKey((k) => k + 1); }} />
+            )}
             {dialog === 'approve' && (
                 <ConfirmDialog tone="primary" title={`Approve ${order.number}?`} confirmLabel="Approve" loading={approving}
                                message={`This commits ${groupDigits(order.total)} ${order.currency} to ${order.supplierName}. The order cannot be edited afterwards.`}

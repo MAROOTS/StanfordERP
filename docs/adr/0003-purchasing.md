@@ -23,8 +23,7 @@
 
 ## Consequences
 - Only stockable, untracked goods can be ordered. Services, and products tracked by batch or serial number, are refused.
-- A wrong receipt cannot be reversed yet: stock can be corrected with an adjustment, but the order keeps the received
-  quantity. Receipt reversals and supplier returns are future work.
+- Correcting a wrong receipt and returning goods are covered by ADR-0004.
 - Tax is a percentage per line until effective-dated tax codes arrive, and the single approval step stands in for the
   workflow engine.
 - Stock received by hand (not from an order) has no unit cost. Costing must decide how to value it.

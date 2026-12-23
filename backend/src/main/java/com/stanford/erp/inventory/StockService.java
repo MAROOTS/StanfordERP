@@ -173,30 +173,61 @@ public class StockService {
     /** Can this much of this product be received into stock? Returns the quantity at the unit's precision. */
     @Transactional(readOnly = true)
     public BigDecimal checkReceivable(UUID companyId, UUID productId, BigDecimal quantity) {
+        return checkForDocument(companyId, productId, quantity, true);
+    }
+
+    /** The same for stock going out, which archived products still may. Says nothing about how much is on hand. */
+    @Transactional(readOnly = true)
+    public BigDecimal checkIssuable(UUID companyId, UUID productId, BigDecimal quantity) {
+        return checkForDocument(companyId, productId, quantity, false);
+    }
+
+    private BigDecimal checkForDocument(UUID companyId, UUID productId, BigDecimal quantity, boolean receiving) {
         UUID tenant = ContextHolder.requireTenant().tenantId();
-        ProductView product = stockableProduct(tenant, companyId, productId, true);
+        ProductView product = stockableProduct(tenant, companyId, productId, receiving);
         UomView unit = inventory.findUnit(tenant, product.baseUomId()).orElseThrow();
         return checkQuantity(quantity, unit.decimalPlaces(), false);
     }
 
     /**
-     * Posts a document's lines to the ledger inside the document's own transaction, so both commit or neither does.
-     * The calling module checks its own permission and passes quantities from checkReceivable.
+     * These post a document's lines to the ledger inside the document's own transaction, so both commit or neither
+     * does. The calling module checks its own permission and passes positive quantities from the checks above.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     public void receiveForDocument(UUID companyId, UUID warehouseId, DocumentSource source, Instant occurredAt,
                                    List<DocumentLine> lines) {
+        postForDocument(companyId, warehouseId, "RECEIPT", source, occurredAt, lines);
+    }
+
+    /** Goods that really left. Refused when they are no longer in this warehouse. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void issueForDocument(UUID companyId, UUID warehouseId, DocumentSource source, Instant occurredAt,
+                                 List<DocumentLine> lines) {
+        postForDocument(companyId, warehouseId, "ISSUE", source, occurredAt, lines);
+    }
+
+    /** Takes out stock that was recorded by mistake. */
+    @Transactional(propagation = Propagation.MANDATORY)
+    public void correctForDocument(UUID companyId, UUID warehouseId, DocumentSource source, Instant occurredAt,
+                                   List<DocumentLine> lines) {
+        postForDocument(companyId, warehouseId, "ADJUSTMENT", source, occurredAt, lines);
+    }
+
+    private void postForDocument(UUID companyId, UUID warehouseId, String type, DocumentSource source,
+                                 Instant occurredAt, List<DocumentLine> lines) {
         RequestContext ctx = ContextHolder.requireTenant();
+        boolean receiving = "RECEIPT".equals(type);
         Instant when = occurredAt(occurredAt);
-        WarehouseRef warehouse = warehouse(companyId, warehouseId, true);
+        WarehouseRef warehouse = warehouse(companyId, warehouseId, receiving);
         // Balance rows are locked in product order, so two documents with the same products cannot deadlock.
         List<DocumentLine> ordered = lines.stream()
                 .sorted(Comparator.comparing((DocumentLine l) -> l.productId().toString())).toList();
         for (DocumentLine line : ordered) {
-            stock.insertDocumentReceipt(ctx.tenantId(), companyId, line.productId(), warehouse.id(), line.quantity(),
+            BigDecimal signed = receiving ? line.quantity() : line.quantity().negate();
+            stock.insertDocumentMovement(ctx.tenantId(), companyId, line.productId(), warehouse.id(), type, signed,
                     line.unitCost(), source.type(), source.id(), line.id(), source.number(), when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
-            applyBalance(ctx.tenantId(), companyId, line.productId(), warehouse.id(), line.quantity());
+            applyBalance(ctx.tenantId(), companyId, line.productId(), warehouse.id(), signed);
         }
     }
 

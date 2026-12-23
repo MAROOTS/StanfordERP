@@ -55,6 +55,24 @@ class PurchaseOrderConcurrencyTest extends PurchasingTestSupport {
     }
 
     @Test
+    void parallelReturnsNeverTakeBackMoreThanArrived() throws Exception {
+        String id = approved(line(widget, "50", "1", "0"));
+        receiveOrder(id, "in", take(lineId(id, 0), "20"));
+        receive(widget, w1, "100");   // plenty on hand, so only the receipt itself can be the limit
+        List<Callable<Integer>> jobs = new ArrayList<>();
+        for (int i = 0; i < 12; i++) {
+            String kind = i % 2 == 0 ? "CORRECTION" : "RETURN";
+            String key = "b" + i;
+            jobs.add(() -> takeBack(id, 0, kind, key, "4", "").andReturn().getResponse().getStatus());
+        }
+        List<Integer> statuses = inParallel(jobs);
+        assertThat(count(statuses, 201)).isEqualTo(5);
+        assertThat(count(statuses, 409)).isEqualTo(7);
+        assertThat(onHand(widget, w1)).isEqualTo("100");
+        assertReconciled();
+    }
+
+    @Test
     void numbersHaveNoGapsOrDuplicatesEvenWhenSomeRequestsFail() throws Exception {
         List<Callable<Integer>> jobs = new ArrayList<>();
         for (int i = 0; i < 24; i++) {

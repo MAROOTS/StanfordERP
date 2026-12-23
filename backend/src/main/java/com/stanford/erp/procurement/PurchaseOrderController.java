@@ -1,5 +1,7 @@
 package com.stanford.erp.procurement;
 
+import com.stanford.erp.procurement.GoodsReturnDtos.ReturnRequest;
+import com.stanford.erp.procurement.GoodsReturnDtos.ReturnView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ApproveRequest;
 import com.stanford.erp.procurement.PurchaseOrderDtos.EndRequest;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderCreateRequest;
@@ -32,9 +34,11 @@ import org.springframework.web.bind.annotation.RestController;
 public class PurchaseOrderController {
 
     private final PurchaseOrderService service;
+    private final GoodsReturnService returns;
 
-    public PurchaseOrderController(PurchaseOrderService service) {
+    public PurchaseOrderController(PurchaseOrderService service, GoodsReturnService returns) {
         this.service = service;
+        this.returns = returns;
     }
 
     @GetMapping("/purchasing/settings")
@@ -97,6 +101,13 @@ public class PurchaseOrderController {
     public ResponseEntity<ReceiptView> receive(@PathVariable UUID companyId, @PathVariable UUID id,
                                                @Valid @RequestBody ReceiptRequest body) {
         return respond(service.receive(companyId, id, body));
+    }
+
+    /** Corrects a wrong receipt, or returns received goods to the supplier. */
+    @PostMapping("/purchase-orders/{id}/receipts/{receiptId}/returns")
+    public ResponseEntity<ReturnView> returnGoods(@PathVariable UUID companyId, @PathVariable UUID id,
+                                                  @PathVariable UUID receiptId, @Valid @RequestBody ReturnRequest body) {
+        return respond(returns.post(companyId, id, receiptId, body));
     }
 
     private static <T> ResponseEntity<T> respond(Posted<T> result) {

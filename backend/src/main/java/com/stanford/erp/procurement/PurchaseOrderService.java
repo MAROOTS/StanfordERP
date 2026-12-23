@@ -1,5 +1,8 @@
 package com.stanford.erp.procurement;
 
+import static com.stanford.erp.procurement.RequestFingerprint.number;
+import static com.stanford.erp.procurement.RequestFingerprint.text;
+
 import com.stanford.erp.identity.PermissionService;
 import com.stanford.erp.inventory.StockService;
 import com.stanford.erp.inventory.StockService.DocumentLine;
@@ -33,14 +36,9 @@ import com.stanford.erp.procurement.PurchaseOrderRepository.NewLine;
 import com.stanford.erp.procurement.SupplierDtos.SupplierView;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Instant;
 import java.time.LocalDate;
-import java.time.ZoneId;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -75,15 +73,18 @@ public class PurchaseOrderService {
     private static final int MAX_PAGE = 100_000;
 
     private final PurchaseOrderRepository repo;
+    private final GoodsReturnRepository returns;
     private final SupplierRepository suppliers;
     private final StockService stock;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
-    public PurchaseOrderService(PurchaseOrderRepository repo, SupplierRepository suppliers, StockService stock,
-                                OrganizationService organization, PermissionService permissions, AuditService audit) {
+    public PurchaseOrderService(PurchaseOrderRepository repo, GoodsReturnRepository returns, SupplierRepository suppliers,
+                                StockService stock, OrganizationService organization, PermissionService permissions,
+                                AuditService audit) {
         this.repo = repo;
+        this.returns = returns;
         this.suppliers = suppliers;
         this.stock = stock;
         this.organization = organization;
@@ -163,12 +164,12 @@ public class PurchaseOrderService {
         String hash = fingerprint(companyId, r.content());
         Existing existing = repo.findOrderByKey(tenant, r.idempotencyKey()).orElse(null);
         if (existing != null) {
-            requireSameRequest(existing, hash);
+            RequestFingerprint.requireSame(existing.requestHash(), hash);
             return new Posted<>(view(ctx, company, existing.id()), true);
         }
 
         Checked c = check(tenant, company, r.content());
-        String number = repo.nextNumber(tenant, companyId, "PO", today(company).getYear());
+        String number = repo.nextNumber(tenant, companyId, "PO", company.today().getYear());
         UUID id = repo.insert(tenant, companyId, ctx.userId(), number, c.supplierId(), c.warehouseId(), c.currency(),
                 c.rate(), c.orderDate(), c.expectedDate(), c.note(), r.idempotencyKey(), hash);
         repo.replaceLines(tenant, companyId, id, c.lines());
@@ -218,7 +219,7 @@ public class PurchaseOrderService {
                 throw bad("invalid_exchange_rate");
             }
         }
-        LocalDate orderDate = r.orderDate() == null ? today(company) : r.orderDate();
+        LocalDate orderDate = r.orderDate() == null ? company.today() : r.orderDate();
         if (r.expectedDate() != null && r.expectedDate().isBefore(orderDate)) {
             throw bad("invalid_expected_date");
         }
@@ -307,7 +308,7 @@ public class PurchaseOrderService {
         String hash = fingerprint(orderId, r);
         Existing existing = repo.findReceiptByKey(tenant, r.idempotencyKey()).orElse(null);
         if (existing != null) {
-            requireSameRequest(existing, hash);
+            RequestFingerprint.requireSame(existing.requestHash(), hash);
             return new Posted<>(receipt(tenant, orderId, existing.id()), true);
         }
 
@@ -316,7 +317,7 @@ public class PurchaseOrderService {
         requireActiveWarehouse(companyId, r.warehouseId());
         Map<UUID, Line> lines = repo.lines(tenant, orderId).stream().collect(Collectors.toMap(Line::id, Function.identity()));
 
-        String number = repo.nextNumber(tenant, companyId, "GRN", today(company).getYear());
+        String number = repo.nextNumber(tenant, companyId, "GRN", company.today().getYear());
         Instant receivedAt = r.receivedAt() == null ? Instant.now() : r.receivedAt();
         UUID receiptId = repo.insertReceipt(tenant, companyId, ctx.userId(), number, orderId, r.warehouseId(), receivedAt,
                 blankToNull(r.deliveryNote()), blankToNull(r.note()), r.idempotencyKey(), hash);
@@ -339,8 +340,7 @@ public class PurchaseOrderService {
         stock.receiveForDocument(companyId, r.warehouseId(), new DocumentSource("GOODS_RECEIPT", receiptId, number),
                 receivedAt, movements);
 
-        boolean complete = repo.lines(tenant, orderId).stream().allMatch(l -> l.received().compareTo(l.quantity()) >= 0);
-        repo.setStatus(tenant, orderId, ctx.userId(), complete ? "RECEIVED" : "PARTIALLY_RECEIVED", null);
+        repo.setReceivingStatus(tenant, orderId, ctx.userId());
 
         ReceiptView receipt = receipt(tenant, orderId, receiptId);
         audit.record("goods_receipt.posted", "goods_receipt", receiptId, companyId, AuditService.summary(null,
@@ -402,17 +402,7 @@ public class PurchaseOrderService {
         return value;
     }
 
-    private static LocalDate today(CompanyRef company) {
-        return LocalDate.now(ZoneId.of(company.timezone()));
-    }
-
     // ================= idempotency =================
-
-    private static void requireSameRequest(Existing existing, String hash) {
-        if (!existing.requestHash().equals(hash)) {
-            throw conflict("idempotency_conflict");
-        }
-    }
 
     private static String fingerprint(UUID companyId, OrderContent r) {
         List<Object> parts = new ArrayList<>();
@@ -426,7 +416,7 @@ public class PurchaseOrderService {
             parts.add(List.of(l.productId(), text(l.description()), number(l.quantity()), number(l.unitPrice()),
                     number(l.taxPercent())));
         }
-        return sha256(parts);
+        return RequestFingerprint.of(parts);
     }
 
     private static String fingerprint(UUID orderId, ReceiptRequest r) {
@@ -438,26 +428,7 @@ public class PurchaseOrderService {
         for (ReceiptLineRequest l : r.lines()) {
             parts.add(List.of(l.orderLineId(), number(l.quantity())));
         }
-        return sha256(parts);
-    }
-
-    /** Length-prefixed, so no text can imitate the boundary between two fields. */
-    private static String text(Object value) {
-        return value == null ? "-" : value.toString().length() + ":" + value;
-    }
-
-    /** 5 and 5.00 are the same request. */
-    private static String number(BigDecimal value) {
-        return value == null ? "-" : value.stripTrailingZeros().toString();
-    }
-
-    private static String sha256(List<Object> parts) {
-        try {
-            return HexFormat.of().formatHex(MessageDigest.getInstance("SHA-256")
-                    .digest(parts.toString().getBytes(StandardCharsets.UTF_8)));
-        } catch (NoSuchAlgorithmException e) {
-            throw new IllegalStateException(e);
-        }
+        return RequestFingerprint.of(parts);
     }
 
     // ================= views =================
@@ -479,7 +450,7 @@ public class PurchaseOrderService {
                 Decimals.money(Decimals.round(total.multiply(o.exchangeRate()), company.baseCurrency()), company.baseCurrency()),
                 o.createdAt(), o.createdBy(), o.approvedBy(), o.approvedAt(), o.selfApproved(), o.endReason(), approvable,
                 o.version(), lines.stream().map(l -> PurchaseOrderRepository.view(l, o.currency())).toList(),
-                repo.receipts(tenant, id));
+                repo.receipts(tenant, id), returns.list(tenant, id));
     }
 
     /** What the audit trail keeps of an order's content. */

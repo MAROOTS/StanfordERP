@@ -114,18 +114,18 @@ public class StockRepository {
                 idempotencyKey, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
     }
 
-    /** A receipt caused by a document. The unique source line means it can only ever be posted once. */
-    public void insertDocumentReceipt(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId,
-                                      BigDecimal quantity, BigDecimal unitCost, String sourceType, UUID sourceId,
+    /** A movement caused by a document. The unique source line means it can only ever be posted once. */
+    public void insertDocumentMovement(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId,
+                                      String type, BigDecimal signedQuantity, BigDecimal unitCost, String sourceType, UUID sourceId,
                                       UUID sourceLineId, String sourceNumber, Instant occurredAt, UUID userId,
                                       String requestId) {
         jdbc.update("""
                 insert into inventory.stock_movements
                   (tenant_id, company_id, product_id, warehouse_id, movement_type, quantity, unit_cost, source_type,
                    source_id, source_line_id, source_number, occurred_at, created_by, request_id)
-                values (?, ?, ?, ?, 'RECEIPT', ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, tenantId, companyId, productId, warehouseId, quantity, unitCost, sourceType, sourceId, sourceLineId,
-                sourceNumber, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                """, tenantId, companyId, productId, warehouseId, type, signedQuantity, unitCost, sourceType, sourceId,
+                sourceLineId, sourceNumber, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
     }
 
     public Optional<MovementView> findMovement(UUID tenantId, UUID id) {

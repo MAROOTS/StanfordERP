@@ -25,6 +25,8 @@ export const updateOrder = (companyId, id, body) => api(`${orders(companyId)}/${
 // action: approve | cancel | close
 export const orderAction = (companyId, id, action, body) => api(`${orders(companyId)}/${id}/${action}`, { method: 'POST', body });
 export const receiveOrder = (companyId, id, body) => api(`${orders(companyId)}/${id}/receipts`, { method: 'POST', body });
+// Corrects a receipt or returns its goods, depending on body.kind.
+export const returnGoods = (companyId, id, receiptId, body) => api(`${orders(companyId)}/${id}/receipts/${receiptId}/returns`, { method: 'POST', body });
 
 export const listPurchasingWarehouses = (companyId) => api(`/companies/${companyId}/purchasing/warehouses`);
 export const getPurchasingSettings = (companyId) => api(`/companies/${companyId}/purchasing/settings`);
