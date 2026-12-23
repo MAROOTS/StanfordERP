@@ -7,11 +7,6 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.Callable;
-import java.util.concurrent.CountDownLatch;
-import java.util.concurrent.ExecutorService;
-import java.util.concurrent.Executors;
-import java.util.concurrent.Future;
-import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
 
@@ -19,38 +14,9 @@ import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMock
 @AutoConfigureMockMvc
 class StockConcurrencyTest extends StockTestSupport {
 
-    private List<Integer> inParallel(List<Callable<Integer>> jobs) throws Exception {
-        ExecutorService pool = Executors.newFixedThreadPool(jobs.size());
-        try {
-            CountDownLatch ready = new CountDownLatch(jobs.size());
-            CountDownLatch go = new CountDownLatch(1);
-            List<Future<Integer>> futures = new ArrayList<>();
-            for (Callable<Integer> job : jobs) {
-                futures.add(pool.submit(() -> {
-                    ready.countDown();
-                    go.await();
-                    return job.call();
-                }));
-            }
-            ready.await();
-            go.countDown();
-            List<Integer> statuses = new ArrayList<>();
-            for (Future<Integer> f : futures) {
-                statuses.add(f.get(120, TimeUnit.SECONDS));
-            }
-            return statuses;
-        } finally {
-            pool.shutdownNow();
-        }
-    }
-
     private Callable<Integer> post(String path, String json) {
         return () -> call(org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post(path), admin, tenantA, json)
                 .andReturn().getResponse().getStatus();
-    }
-
-    private long count(List<Integer> statuses, int code) {
-        return statuses.stream().filter(s -> s == code).count();
     }
 
     @Test

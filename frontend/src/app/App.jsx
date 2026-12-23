@@ -19,6 +19,9 @@ import DashboardPage from '@/modules/dashboard/DashboardPage.jsx';
 import ProductsPage from '@/modules/inventory/ProductsPage.jsx';
 import StockPage from '@/modules/inventory/StockPage.jsx';
 import UnitsPage from '@/modules/inventory/UnitsPage.jsx';
+import NewOrderPage from '@/modules/procurement/NewOrderPage.jsx';
+import OrderDetailPage from '@/modules/procurement/OrderDetailPage.jsx';
+import OrdersPage from '@/modules/procurement/OrdersPage.jsx';
 import SuppliersPage from '@/modules/procurement/SuppliersPage.jsx';
 import CompaniesPage from '@/modules/organization/CompaniesPage.jsx';
 import CompanyDetailPage from '@/modules/organization/CompanyDetailPage.jsx';
@@ -58,6 +61,9 @@ export default function App() {
                                 <Route path="inventory/products" element={guarded('inventory.product.read', <ProductsPage />)} />
                                 <Route path="inventory/stock" element={guarded('inventory.stock.read', <StockPage />)} />
                                 <Route path="inventory/units" element={guarded('inventory.product.read', <UnitsPage />)} />
+                                <Route path="purchasing/orders" element={guarded('procurement.order.read', <OrdersPage />)} />
+                                <Route path="purchasing/orders/:companyId/new" element={guarded('procurement.order.manage', <NewOrderPage />)} />
+                                <Route path="purchasing/orders/:companyId/:orderId" element={guarded('procurement.order.read', <OrderDetailPage />)} />
                                 <Route path="purchasing/suppliers" element={guarded('procurement.supplier.read', <SuppliersPage />)} />
                                 <Route path="members" element={guarded('identity.member.read', <MembersPage />)} />
                                 <Route path="roles" element={guarded('identity.role.read', <RolesPage />)} />
