@@ -1,5 +1,6 @@
 package com.stanford.erp.procurement;
 
+import com.stanford.erp.platform.document.Decimals;
 import com.stanford.erp.procurement.GoodsReturnDtos.ReturnLineView;
 import com.stanford.erp.procurement.GoodsReturnDtos.ReturnView;
 import java.math.BigDecimal;

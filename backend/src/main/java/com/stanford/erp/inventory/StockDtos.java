@@ -39,7 +39,8 @@ public final class StockDtos {
     public record TransferView(UUID transferId, MovementView out, MovementView in) {}
 
     public record BalanceView(UUID productId, String sku, String productName, String uomCode, int decimalPlaces,
-                              UUID warehouseId, String warehouseCode, String warehouseName, String onHand) {}
+                              UUID warehouseId, String warehouseCode, String warehouseName, String onHand,
+                              String reserved, String available) {}
 
     public record WarehouseView(UUID id, String code, String name) {}
 

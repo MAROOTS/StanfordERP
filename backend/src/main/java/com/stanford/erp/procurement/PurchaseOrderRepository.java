@@ -1,5 +1,6 @@
 package com.stanford.erp.procurement;
 
+import com.stanford.erp.platform.document.Decimals;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderLineView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderSummary;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptLineView;
@@ -79,7 +80,7 @@ public class PurchaseOrderRepository {
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 
-    // ---------------- settings and numbers ----------------
+    // ---------------- settings ----------------
 
     /** No row means the defaults, at version 0. */
     public SettingsView settings(UUID tenantId, UUID companyId) {
@@ -105,18 +106,6 @@ public class PurchaseOrderRepository {
                        version = version + 1
                  where tenant_id = ? and company_id = ? and version = ?
                 """, allowSelfApproval, overReceiptPercent, userId, tenantId, companyId, version);
-    }
-
-    /** Holds the counter row until commit: numbers are handed out one at a time, and a rollback gives the number back. */
-    public String nextNumber(UUID tenantId, UUID companyId, String documentType, int period) {
-        Long next = jdbc.queryForObject("""
-                insert into procurement.document_numbers (tenant_id, company_id, document_type, period, last_number)
-                values (?, ?, ?, ?, 1)
-                on conflict (tenant_id, company_id, document_type, period)
-                do update set last_number = document_numbers.last_number + 1
-                returning last_number
-                """, Long.class, tenantId, companyId, documentType, period);
-        return "%s-%d-%05d".formatted(documentType, period, next);
     }
 
     // ---------------- orders ----------------

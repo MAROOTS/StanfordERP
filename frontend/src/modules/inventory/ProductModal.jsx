@@ -67,7 +67,7 @@ export default function ProductModal({ company, product, categories, units, onCl
             )}
         >
             <form id="product-form" onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
-                <TextField label="SKU" required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9._/\-]*" value={form.sku} disabled={editing}
+                <TextField label="SKU" required maxLength={64} pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" value={form.sku} disabled={editing}
                            hint={editing ? 'The SKU cannot be changed.' : 'Your own stock code. Unique within the company.'}
                            onChange={(e) => setForm((f) => ({ ...f, sku: e.target.value.toUpperCase() }))} />
                 <TextField label="Name" required maxLength={200} value={form.name} onChange={set('name')} />

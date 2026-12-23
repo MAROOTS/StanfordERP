@@ -23,6 +23,11 @@ import NewOrderPage from '@/modules/procurement/NewOrderPage.jsx';
 import OrderDetailPage from '@/modules/procurement/OrderDetailPage.jsx';
 import OrdersPage from '@/modules/procurement/OrdersPage.jsx';
 import SuppliersPage from '@/modules/procurement/SuppliersPage.jsx';
+import CustomersPage from '@/modules/sales/CustomersPage.jsx';
+import NewSalesOrderPage from '@/modules/sales/NewSalesOrderPage.jsx';
+import PriceListsPage from '@/modules/sales/PriceListsPage.jsx';
+import SalesOrderPage from '@/modules/sales/SalesOrderPage.jsx';
+import SalesOrdersPage from '@/modules/sales/SalesOrdersPage.jsx';
 import CompaniesPage from '@/modules/organization/CompaniesPage.jsx';
 import CompanyDetailPage from '@/modules/organization/CompanyDetailPage.jsx';
 import PlatformTenantsPage from '@/modules/platform/PlatformTenantsPage.jsx';
@@ -65,6 +70,11 @@ export default function App() {
                                 <Route path="purchasing/orders/:companyId/new" element={guarded('procurement.order.manage', <NewOrderPage />)} />
                                 <Route path="purchasing/orders/:companyId/:orderId" element={guarded('procurement.order.read', <OrderDetailPage />)} />
                                 <Route path="purchasing/suppliers" element={guarded('procurement.supplier.read', <SuppliersPage />)} />
+                                <Route path="sales/orders" element={guarded('sales.order.read', <SalesOrdersPage />)} />
+                                <Route path="sales/orders/:companyId/new" element={guarded('sales.order.manage', <NewSalesOrderPage />)} />
+                                <Route path="sales/orders/:companyId/:orderId" element={guarded('sales.order.read', <SalesOrderPage />)} />
+                                <Route path="sales/customers" element={guarded('sales.customer.read', <CustomersPage />)} />
+                                <Route path="sales/price-lists" element={guarded('sales.price.read', <PriceListsPage />)} />
                                 <Route path="members" element={guarded('identity.member.read', <MembersPage />)} />
                                 <Route path="roles" element={guarded('identity.role.read', <RolesPage />)} />
                                 <Route path="audit" element={guarded('platform.audit.read', <AuditPage />)} />

@@ -1,7 +1,7 @@
 package com.stanford.erp.procurement;
 
-import static com.stanford.erp.procurement.RequestFingerprint.number;
-import static com.stanford.erp.procurement.RequestFingerprint.text;
+import static com.stanford.erp.platform.document.RequestFingerprint.number;
+import static com.stanford.erp.platform.document.RequestFingerprint.text;
 
 import com.stanford.erp.identity.PermissionService;
 import com.stanford.erp.inventory.StockService;
@@ -10,6 +10,8 @@ import com.stanford.erp.inventory.StockService.DocumentSource;
 import com.stanford.erp.organization.OrganizationDtos.CompanyRef;
 import com.stanford.erp.organization.OrganizationService;
 import com.stanford.erp.platform.audit.AuditService;
+import com.stanford.erp.platform.document.DocumentNumbers;
+import com.stanford.erp.platform.document.RequestFingerprint;
 import com.stanford.erp.platform.tenancy.ContextHolder;
 import com.stanford.erp.platform.tenancy.RequestContext;
 import com.stanford.erp.platform.web.BusinessRuleException;
@@ -42,15 +44,18 @@ public class GoodsReturnService {
 
     private final GoodsReturnRepository repo;
     private final PurchaseOrderRepository orders;
+    private final DocumentNumbers numbers;
     private final StockService stock;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
-    public GoodsReturnService(GoodsReturnRepository repo, PurchaseOrderRepository orders, StockService stock,
-                              OrganizationService organization, PermissionService permissions, AuditService audit) {
+    public GoodsReturnService(GoodsReturnRepository repo, PurchaseOrderRepository orders, DocumentNumbers numbers,
+                              StockService stock, OrganizationService organization, PermissionService permissions,
+                              AuditService audit) {
         this.repo = repo;
         this.orders = orders;
+        this.numbers = numbers;
         this.stock = stock;
         this.organization = organization;
         this.permissions = permissions;
@@ -94,7 +99,7 @@ public class GoodsReturnService {
         organization.findWarehouse(warehouseId).filter(w -> w.companyId().equals(companyId))
                 .orElseThrow(() -> bad("unknown_warehouse"));
 
-        String number = orders.nextNumber(tenant, companyId, correction ? "GRC" : "RTS", company.today().getYear());
+        String number = numbers.next(tenant, companyId, correction ? "GRC" : "RTS", company.today().getYear());
         UUID returnId = repo.insert(tenant, companyId, ctx.userId(), number, r.kind(), orderId, receiptId, warehouseId,
                 reopens, returnedAt, r.reason().trim(), blankToNull(r.supplierReference()), r.idempotencyKey(), hash);
 

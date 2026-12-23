@@ -66,7 +66,7 @@ export default function SupplierModal({ company, supplier, onClose, onSaved }) {
             )}
         >
             <form id="supplier-form" onSubmit={onSubmit} className="grid gap-4 sm:grid-cols-2">
-                <TextField label="Code" required maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._/\-]*" value={form.code}
+                <TextField label="Code" required maxLength={32} pattern="[A-Za-z0-9][A-Za-z0-9._\/\-]*" value={form.code}
                            disabled={editing} hint={editing ? 'The code cannot be changed.' : 'Unique within this company.'}
                            onChange={(e) => setForm((f) => ({ ...f, code: e.target.value.toUpperCase() }))} />
                 <TextField label="Name" required maxLength={200} value={form.name} onChange={set('name')} />

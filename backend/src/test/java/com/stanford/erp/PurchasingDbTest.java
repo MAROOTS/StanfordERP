@@ -106,9 +106,10 @@ class PurchasingDbTest extends PurchasingTestSupport {
         receiveOrder(id, "k", take(lineId(id, 0), "4"));
         takeBack(id, 0, "CORRECTION", "back", "1", "").andExpect(status().isCreated());
         settings(false, "5", 0);
-        for (String table : new String[] {"settings", "document_numbers", "purchase_orders", "purchase_order_lines",
-                "goods_receipts", "goods_receipt_lines", "goods_returns", "goods_return_lines"}) {
-            String count = "select count(*) from procurement." + table;
+        for (String table : new String[] {"procurement.settings", "platform.document_numbers", "procurement.purchase_orders",
+                "procurement.purchase_order_lines", "procurement.goods_receipts", "procurement.goods_receipt_lines",
+                "procurement.goods_returns", "procurement.goods_return_lines"}) {
+            String count = "select count(*) from " + table;
             assertThat(asContext(adminB.userId(), tenantB, () -> jdbc.queryForObject(count, Integer.class))).as(table).isZero();
             assertThat(asContext(buyer.userId(), tenantA, () -> jdbc.queryForObject(count, Integer.class))).as(table).isPositive();
         }

@@ -48,7 +48,9 @@ public class StockRepository {
             rs.getObject("product_id", UUID.class), rs.getString("sku"), rs.getString("product_name"),
             rs.getString("uom_code"), rs.getInt("decimal_places"), rs.getObject("warehouse_id", UUID.class),
             rs.getString("warehouse_code"), rs.getString("warehouse_name"),
-            display(rs.getBigDecimal("on_hand"), rs.getInt("decimal_places")));
+            display(rs.getBigDecimal("on_hand"), rs.getInt("decimal_places")),
+            display(rs.getBigDecimal("reserved"), rs.getInt("decimal_places")),
+            display(rs.getBigDecimal("on_hand").subtract(rs.getBigDecimal("reserved")), rs.getInt("decimal_places")));
 
     private final JdbcTemplate jdbc;
 
@@ -97,6 +99,68 @@ public class StockRepository {
                    set on_hand = on_hand - ?, updated_at = now(), version = version + 1
                  where tenant_id = ? and company_id = ? and product_id = ? and warehouse_id = ?
                 """, quantity, tenantId, companyId, productId, warehouseId) == 1;
+    }
+
+    // ---------------- reservations ----------------
+
+    /** What is not promised to anyone. Locks the balance row until commit. Empty when there was never any stock. */
+    public Optional<BigDecimal> lockAvailable(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId) {
+        return jdbc.queryForList("""
+                select on_hand - reserved from inventory.stock_balances
+                where tenant_id = ? and company_id = ? and product_id = ? and warehouse_id = ? for update
+                """, BigDecimal.class, tenantId, companyId, productId, warehouseId).stream().findFirst();
+    }
+
+    /** quantity is negative when stock is let go. */
+    public void addReserved(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, BigDecimal quantity) {
+        jdbc.update("""
+                update inventory.stock_balances
+                   set reserved = reserved + ?, updated_at = now(), version = version + 1
+                 where tenant_id = ? and company_id = ? and product_id = ? and warehouse_id = ?
+                """, quantity, tenantId, companyId, productId, warehouseId);
+    }
+
+    /** Takes reserved stock out of the warehouse: both totals fall together. */
+    public void decreaseReserved(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, BigDecimal quantity) {
+        jdbc.update("""
+                update inventory.stock_balances
+                   set on_hand = on_hand - ?, reserved = reserved - ?, updated_at = now(), version = version + 1
+                 where tenant_id = ? and company_id = ? and product_id = ? and warehouse_id = ?
+                """, quantity, quantity, tenantId, companyId, productId, warehouseId);
+    }
+
+    public void addReservation(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, String sourceType,
+                               UUID sourceId, UUID sourceLineId, BigDecimal quantity) {
+        jdbc.update("""
+                insert into inventory.stock_reservations
+                  (tenant_id, company_id, product_id, warehouse_id, source_type, source_id, source_line_id, quantity)
+                values (?, ?, ?, ?, ?, ?, ?, ?)
+                on conflict (tenant_id, source_type, source_line_id)
+                do update set quantity = stock_reservations.quantity + excluded.quantity, updated_at = now()
+                """, tenantId, companyId, productId, warehouseId, sourceType, sourceId, sourceLineId, quantity);
+    }
+
+    /** The row disappears with the last unit it holds. */
+    public void reduceReservation(UUID tenantId, String sourceType, UUID sourceLineId, BigDecimal quantity) {
+        int emptied = jdbc.update("""
+                delete from inventory.stock_reservations
+                where tenant_id = ? and source_type = ? and source_line_id = ? and quantity = ?
+                """, tenantId, sourceType, sourceLineId, quantity);
+        if (emptied == 0) {
+            jdbc.update("""
+                    update inventory.stock_reservations set quantity = quantity - ?, updated_at = now()
+                    where tenant_id = ? and source_type = ? and source_line_id = ?
+                    """, quantity, tenantId, sourceType, sourceLineId);
+        }
+    }
+
+    /** In product order, the order in which balance rows are always locked. */
+    public List<StockService.Reservation> reservations(UUID tenantId, String sourceType, UUID sourceId) {
+        return jdbc.query("""
+                select source_line_id, product_id, warehouse_id, quantity from inventory.stock_reservations
+                where tenant_id = ? and source_type = ? and source_id = ? order by product_id::text, warehouse_id::text
+                """, (rs, i) -> new StockService.Reservation(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class),
+                rs.getObject(3, UUID.class), rs.getBigDecimal(4)), tenantId, sourceType, sourceId);
     }
 
     // ---------------- the ledger ----------------
@@ -175,7 +239,7 @@ public class StockRepository {
                                           boolean includeZero, int limit, long offset) {
         StringBuilder sql = new StringBuilder("""
                 select b.product_id, p.sku, p.name as product_name, u.code as uom_code, u.decimal_places,
-                       b.warehouse_id, w.code as warehouse_code, w.name as warehouse_name, b.on_hand
+                       b.warehouse_id, w.code as warehouse_code, w.name as warehouse_name, b.on_hand, b.reserved
                 from inventory.stock_balances b
                 join inventory.products p on p.id = b.product_id and p.tenant_id = b.tenant_id
                 join inventory.units_of_measure u on u.id = p.base_uom_id and u.tenant_id = p.tenant_id
