@@ -7,6 +7,7 @@ import { postAdjustment, postIssue, postReceipt, postTransfer } from '@/modules/
 import ProductPicker from '@/modules/inventory/ProductPicker.jsx';
 import { describeError } from '@/utils/errors.js';
 import { newKey } from '@/utils/idempotency.js';
+import { checkAmount } from '@/utils/money.js';
 import { checkQuantity } from '@/utils/quantity.js';
 
 const MODES = {
@@ -22,6 +23,7 @@ export default function MovementModal({ mode, company, warehouses, units, onClos
     const [warehouseId, setWarehouseId] = useState(warehouses[0]?.id ?? '');
     const [toWarehouseId, setToWarehouseId] = useState(warehouses[1]?.id ?? '');
     const [quantity, setQuantity] = useState('');
+    const [unitCost, setUnitCost] = useState('');
     const [note, setNote] = useState('');
     const [key] = useState(newKey);
     const [saving, setSaving] = useState(false);
@@ -29,8 +31,11 @@ export default function MovementModal({ mode, company, warehouses, units, onClos
 
     const decimals = units.find((u) => u.id === product?.baseUomId)?.decimalPlaces ?? 0;
     const quantityProblem = product && quantity !== '' ? checkQuantity(quantity, decimals, { signed: mode === 'adjustment' }) : null;
+    // Only stock coming in has a cost of its own. What goes out is valued at the average.
+    const incoming = mode === 'receipt' || (mode === 'adjustment' && !quantity.trim().startsWith('-'));
+    const costProblem = incoming && unitCost !== '' ? checkAmount(unitCost, { max: 999999999999, decimals: 6 }) : null;
     const noteMissing = mode === 'adjustment' && note.trim() === '';
-    const ready = product && quantity !== '' && !quantityProblem && !noteMissing && warehouseId
+    const ready = product && quantity !== '' && !quantityProblem && !costProblem && !noteMissing && warehouseId
         && (mode !== 'transfer' || (toWarehouseId && toWarehouseId !== warehouseId));
 
     async function onSubmit(event) {
@@ -41,7 +46,7 @@ export default function MovementModal({ mode, company, warehouses, units, onClos
         try {
             await config.post(company.id, mode === 'transfer'
                 ? { ...common, fromWarehouseId: warehouseId, toWarehouseId }
-                : { ...common, warehouseId });
+                : { ...common, warehouseId, unitCost: incoming ? unitCost.trim() || null : null });
             onSaved(`${config.action} recorded`);
         } catch (err) {
             setError(describeError(err));
@@ -75,6 +80,10 @@ export default function MovementModal({ mode, company, warehouses, units, onClos
                 <TextField label={`Quantity${product ? ` (${product.uomCode})` : ''}`} inputMode="decimal" autoComplete="off" value={quantity}
                            onChange={(e) => setQuantity(e.target.value)} placeholder={mode === 'adjustment' ? 'e.g. 5 or -3' : 'e.g. 12'}
                            hint={quantityProblem ?? (product ? (mode === 'adjustment' ? 'Use a minus sign to remove stock. ' : '') + (decimals === 0 ? 'Whole numbers only.' : `Up to ${decimals} decimal places.`) : 'Pick a product first.')} />
+                {incoming && (
+                    <TextField label={`Cost per unit${company.baseCurrency ? ` in ${company.baseCurrency}` : ''} (optional)`} inputMode="decimal" autoComplete="off"
+                               value={unitCost} onChange={(e) => setUnitCost(e.target.value)} hint={costProblem ?? 'Before tax. Leave empty to use the average cost so far.'} />
+                )}
                 <TextField label={mode === 'adjustment' ? 'Reason' : 'Note (optional)'} maxLength={300} value={note}
                            onChange={(e) => setNote(e.target.value)} required={mode === 'adjustment'}
                            placeholder={mode === 'adjustment' ? 'e.g. Stocktake 2026-12: 3 damaged' : 'e.g. Delivery note 4471'} />

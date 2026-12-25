@@ -8,4 +8,6 @@ public final class InventoryPermissions {
     public static final String STOCK_READ = "inventory.stock.read";
     public static final String STOCK_POST = "inventory.stock.post";
     public static final String STOCK_ADJUST = "inventory.stock.adjust";
+    public static final String COST_READ = "inventory.cost.read";
+    public static final String COST_ADJUST = "inventory.cost.adjust";
 }

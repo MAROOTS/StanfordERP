@@ -14,7 +14,7 @@ import { useToast } from '@/hooks/useToast.js';
 import { useCompanies } from '@/modules/organization/useCompanies.js';
 import CustomerModal from '@/modules/sales/CustomerModal.jsx';
 import { listCustomers } from '@/modules/sales/salesApi.js';
-import { CompanyFilter, CompanyNeeded, FilterSelect, SearchBox } from '@/modules/sales/SalesFilters.jsx';
+import { CompanyFilter, CompanyNeeded, FilterSelect, SearchBox } from '@/components/ListFilters.jsx';
 import { describeError } from '@/utils/errors.js';
 
 export default function CustomersPage() {

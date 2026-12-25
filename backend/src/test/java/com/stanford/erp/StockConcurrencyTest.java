@@ -59,7 +59,7 @@ class StockConcurrencyTest extends StockTestSupport {
     void tenRacingRetriesWithOneKeyPostExactlyOnce() throws Exception {
         List<Callable<Integer>> jobs = new ArrayList<>();
         for (int i = 0; i < 10; i++) {
-            jobs.add(post(stock(company1, "receipts"), move(widget, w1, "7", null, "same-key")));
+            jobs.add(post(stock(company1, "receipts"), arrive(widget, w1, "7", null, "same-key")));
         }
         List<Integer> statuses = inParallel(jobs);
 

@@ -97,7 +97,7 @@ class PurchaseOrderConcurrencyTest extends PurchasingTestSupport {
                     : approved(line(flour, "1", "1", "0"), line(widget, "1", "1", "0"));
             jobs.add(receiving(id, "d" + i, take(lineId(id, 0), "1"), take(lineId(id, 1), "1")));
             // Manual receipts and transfers compete for the same balance rows without touching the number counter.
-            jobs.add(() -> call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "1", null, null))
+            jobs.add(() -> call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "1", null, null))
                     .andReturn().getResponse().getStatus());
         }
         List<Integer> statuses = inParallel(jobs);

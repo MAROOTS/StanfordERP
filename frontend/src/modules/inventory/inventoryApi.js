@@ -43,3 +43,13 @@ export const postIssue = (companyId, body) => api(`/companies/${companyId}/stock
 export const postAdjustment = (companyId, body) => api(`/companies/${companyId}/stock/adjustments`, { method: 'POST', body });
 export const postTransfer = (companyId, body) => api(`/companies/${companyId}/stock/transfers`, { method: 'POST', body });
 export const reconcileStock = (companyId) => api(`/companies/${companyId}/stock/reconciliation`);
+
+// ---- what stock is worth ----
+export function listStockValues(companyId, { q, page = 0, size = 25 } = {}) {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (q) params.set('q', q);
+    return api(`/companies/${companyId}/stock/valuation?${params}`);
+}
+export const listValueEntries = (companyId, productId, { page = 0, size = 25 } = {}) => api(`/companies/${companyId}/stock/valuation/${productId}/entries?page=${page}&size=${size}`);
+export const revalueStock = (companyId, productId, body) => api(`/companies/${companyId}/stock/valuation/${productId}/revaluation`, { method: 'POST', body });
+export const reconcileStockValues = (companyId) => api(`/companies/${companyId}/stock/valuation/reconciliation`);
