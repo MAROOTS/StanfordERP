@@ -166,29 +166,30 @@ public class StockRepository {
     // ---------------- the ledger ----------------
 
     public UUID insertMovement(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, String type,
-                               BigDecimal signedQuantity, UUID transferId, String note, String idempotencyKey,
+                               BigDecimal signedQuantity, BigDecimal unitCost, UUID transferId, String note, String idempotencyKey,
                                Instant occurredAt, UUID userId, String requestId) {
         return jdbc.queryForObject("""
                 insert into inventory.stock_movements
-                  (tenant_id, company_id, product_id, warehouse_id, movement_type, quantity, transfer_id, note,
-                   idempotency_key, occurred_at, created_by, request_id)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                  (tenant_id, company_id, product_id, warehouse_id, movement_type, quantity, unit_cost, transfer_id,
+                   note, idempotency_key, occurred_at, created_by, request_id)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 returning id
-                """, UUID.class, tenantId, companyId, productId, warehouseId, type, signedQuantity, transferId, note,
+                """, UUID.class, tenantId, companyId, productId, warehouseId, type, signedQuantity, unitCost, transferId, note,
                 idempotencyKey, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
     }
 
     /** A movement caused by a document. The unique source line means it can only ever be posted once. */
-    public void insertDocumentMovement(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId,
-                                      String type, BigDecimal signedQuantity, BigDecimal unitCost, String sourceType, UUID sourceId,
-                                      UUID sourceLineId, String sourceNumber, Instant occurredAt, UUID userId,
-                                      String requestId) {
-        jdbc.update("""
+    public UUID insertDocumentMovement(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId,
+                                       String type, BigDecimal signedQuantity, BigDecimal unitCost, String sourceType, UUID sourceId,
+                                       UUID sourceLineId, String sourceNumber, Instant occurredAt, UUID userId,
+                                       String requestId) {
+        return jdbc.queryForObject("""
                 insert into inventory.stock_movements
                   (tenant_id, company_id, product_id, warehouse_id, movement_type, quantity, unit_cost, source_type,
                    source_id, source_line_id, source_number, occurred_at, created_by, request_id)
                 values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-                """, tenantId, companyId, productId, warehouseId, type, signedQuantity, unitCost, sourceType, sourceId,
+                returning id
+                """, UUID.class, tenantId, companyId, productId, warehouseId, type, signedQuantity, unitCost, sourceType, sourceId,
                 sourceLineId, sourceNumber, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
     }
 
@@ -200,6 +201,12 @@ public class StockRepository {
     public Optional<MovementView> findByIdempotencyKey(UUID tenantId, String key) {
         return jdbc.query(MOVEMENT_SELECT + " where m.tenant_id = ? and m.idempotency_key = ?", MOVEMENT, tenantId, key)
                 .stream().findFirst();
+    }
+
+    /** The cost given with a movement, if there was one. */
+    public Optional<BigDecimal> givenUnitCost(UUID tenantId, UUID movementId) {
+        return Optional.ofNullable(jdbc.queryForObject("select unit_cost from inventory.stock_movements where tenant_id = ? and id = ?",
+                BigDecimal.class, tenantId, movementId));
     }
 
     public List<MovementView> findTransferLegs(UUID tenantId, UUID transferId) {
@@ -231,7 +238,7 @@ public class StockRepository {
 
     // ---------------- reads ----------------
 
-    private static String escapeLike(String s) {
+    static String escapeLike(String s) {
         return s.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_");
     }
 

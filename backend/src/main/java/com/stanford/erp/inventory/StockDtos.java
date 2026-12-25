@@ -11,14 +11,18 @@ import java.util.UUID;
 public final class StockDtos {
     private StockDtos() {}
 
-    /** quantity is always in the product's unit. Receipts and issues take a positive number; adjustments may be negative. */
+    /**
+     * quantity is always in the product's unit. Receipts and issues take a positive number; adjustments may be negative.
+     * unitCost, in the company's currency and before tax, is only for stock coming in; without it the average is used.
+     */
     public record MovementRequest(
             @NotNull UUID productId,
             @NotNull UUID warehouseId,
             @NotNull BigDecimal quantity,
             Instant occurredAt,
             @Size(max = 300) String note,
-            @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey) {}
+            @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey,
+            BigDecimal unitCost) {}
 
     public record TransferRequest(
             @NotNull UUID productId,

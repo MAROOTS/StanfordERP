@@ -12,6 +12,7 @@ import com.stanford.erp.inventory.StockDtos.Reconciliation;
 import com.stanford.erp.inventory.StockDtos.TransferRequest;
 import com.stanford.erp.inventory.StockDtos.TransferView;
 import com.stanford.erp.inventory.StockDtos.WarehouseView;
+import com.stanford.erp.organization.OrganizationDtos.CompanyRef;
 import com.stanford.erp.organization.OrganizationDtos.WarehouseRef;
 import com.stanford.erp.organization.OrganizationService;
 import com.stanford.erp.platform.audit.AuditService;
@@ -45,7 +46,10 @@ public class StockService {
     /** The business document behind a movement, such as a goods receipt. */
     public record DocumentSource(String type, UUID id, String number) {}
 
-    /** unitCost is per base unit, in the company's base currency, excluding tax. */
+    /**
+     * unitCost is per base unit, in the company's base currency, excluding tax: what arriving goods cost, or what goods
+     * being taken back had cost.
+     */
     public record DocumentLine(UUID id, UUID productId, BigDecimal quantity, BigDecimal unitCost) {}
 
     private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
@@ -57,14 +61,16 @@ public class StockService {
 
     private final StockRepository stock;
     private final InventoryRepository inventory;
+    private final ValuationService valuation;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
-    public StockService(StockRepository stock, InventoryRepository inventory, OrganizationService organization,
-                        PermissionService permissions, AuditService audit) {
+    public StockService(StockRepository stock, InventoryRepository inventory, ValuationService valuation,
+                        OrganizationService organization, PermissionService permissions, AuditService audit) {
         this.stock = stock;
         this.inventory = inventory;
+        this.valuation = valuation;
         this.organization = organization;
         this.permissions = permissions;
         this.audit = audit;
@@ -91,11 +97,11 @@ public class StockService {
         RequestContext ctx = ContextHolder.requireTenant();
         UUID tenant = ctx.tenantId();
         permissions.require(permission);
-        organization.requireCompany(companyId);
+        CompanyRef company = organization.companyRef(companyId);
 
         BigDecimal requested = r.quantity();
         Optional<MovementView> replay = replay(tenant, r.idempotencyKey(), type, r.productId(), r.warehouseId(),
-                "ISSUE".equals(type) ? requested.negate() : requested);
+                "ISSUE".equals(type) ? requested.negate() : requested, r.unitCost());
         if (replay.isPresent()) {
             return new PostResult(replay.get(), true);
         }
@@ -110,11 +116,18 @@ public class StockService {
         WarehouseRef warehouse = warehouse(companyId, r.warehouseId(), receiving);
         BigDecimal quantity = checkQuantity(requested, unit.decimalPlaces(), "ADJUSTMENT".equals(type));
         BigDecimal signed = "ISSUE".equals(type) ? quantity.negate() : quantity;
+        if (r.unitCost() != null) {
+            if (signed.signum() < 0) {
+                throw bad("unit_cost_not_allowed");   // what leaves is valued at the average
+            }
+            ValuationService.checkedCost(r.unitCost());
+        }
 
-        // Ledger first (a duplicate idempotency key fails here, before any balance is touched), then the snapshot.
-        UUID id = stock.insertMovement(tenant, companyId, product.id(), warehouse.id(), type, signed, null,
+        // Ledger first (a duplicate idempotency key fails here, before any total is touched), then value, then balance.
+        UUID id = stock.insertMovement(tenant, companyId, product.id(), warehouse.id(), type, signed, r.unitCost(), null,
                 blankToNull(r.note()), blankToNull(r.idempotencyKey()), when, ctx.userId(),
                 MDC.get(RequestIdFilter.MDC_KEY));
+        valuation.post(company, product.id(), id, signed, r.unitCost());
         applyBalance(tenant, companyId, product.id(), warehouse.id(), signed);
 
         MovementView view = stock.findMovement(tenant, id).orElseThrow();
@@ -152,9 +165,9 @@ public class StockService {
         String note = blankToNull(r.note());
         String requestId = MDC.get(RequestIdFilter.MDC_KEY);
         UUID outId = stock.insertMovement(tenant, companyId, product.id(), from.id(), "TRANSFER_OUT", quantity.negate(),
-                transferId, note, blankToNull(r.idempotencyKey()), when, ctx.userId(), requestId);
+                null, transferId, note, blankToNull(r.idempotencyKey()), when, ctx.userId(), requestId);
         UUID inId = stock.insertMovement(tenant, companyId, product.id(), to.id(), "TRANSFER_IN", quantity,
-                transferId, note, null, when, ctx.userId(), requestId);
+                null, transferId, note, null, when, ctx.userId(), requestId);
 
         // Always lock balance rows in the same order, whichever direction the stock moves. Without this, two opposite
         // transfers each hold one row and wait for the other: PostgreSQL then aborts one with a deadlock.
@@ -219,15 +232,17 @@ public class StockService {
         RequestContext ctx = ContextHolder.requireTenant();
         boolean receiving = "RECEIPT".equals(type);
         Instant when = occurredAt(occurredAt);
+        CompanyRef company = organization.companyRef(companyId);
         WarehouseRef warehouse = warehouse(companyId, warehouseId, receiving);
-        // Balance rows are locked in product order, so two documents with the same products cannot deadlock.
+        // Values and balances are locked in product order, so two documents with the same products cannot deadlock.
         List<DocumentLine> ordered = lines.stream()
                 .sorted(Comparator.comparing((DocumentLine l) -> l.productId().toString())).toList();
         for (DocumentLine line : ordered) {
             BigDecimal signed = receiving ? line.quantity() : line.quantity().negate();
-            stock.insertDocumentMovement(ctx.tenantId(), companyId, line.productId(), warehouse.id(), type, signed,
+            UUID id = stock.insertDocumentMovement(ctx.tenantId(), companyId, line.productId(), warehouse.id(), type, signed,
                     line.unitCost(), source.type(), source.id(), line.id(), source.number(), when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
+            valuation.post(company, line.productId(), id, signed, line.unitCost());
             applyBalance(ctx.tenantId(), companyId, line.productId(), warehouse.id(), signed);
         }
     }
@@ -280,12 +295,14 @@ public class StockService {
         RequestContext ctx = ContextHolder.requireTenant();
         UUID tenant = ctx.tenantId();
         Instant when = occurredAt(occurredAt);
+        CompanyRef company = organization.companyRef(companyId);
         List<ReservedShipmentLine> ordered = lines.stream()
                 .sorted(Comparator.comparing((ReservedShipmentLine l) -> l.productId().toString())).toList();
         for (ReservedShipmentLine line : ordered) {
-            stock.insertDocumentMovement(tenant, companyId, line.productId(), warehouseId, "ISSUE", line.quantity().negate(),
+            UUID id = stock.insertDocumentMovement(tenant, companyId, line.productId(), warehouseId, "ISSUE", line.quantity().negate(),
                     null, shipment.type(), shipment.id(), line.id(), shipment.number(), when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
+            valuation.post(company, line.productId(), id, line.quantity().negate(), null);
             stock.decreaseReserved(tenant, companyId, line.productId(), warehouseId, line.quantity());
             stock.reduceReservation(tenant, reservedFor, line.reservedLineId(), line.quantity());
         }
@@ -313,7 +330,7 @@ public class StockService {
     // ================= idempotent replays =================
 
     private Optional<MovementView> replay(UUID tenant, String key, String type, UUID productId, UUID warehouseId,
-                                          BigDecimal delta) {
+                                          BigDecimal delta, BigDecimal unitCost) {
         if (key == null || key.isBlank()) {
             return Optional.empty();
         }
@@ -323,11 +340,16 @@ public class StockService {
         }
         MovementView m = existing.get();
         boolean same = m.type().equals(type) && m.productId().equals(productId)
-                && m.warehouseId().equals(warehouseId) && new BigDecimal(m.quantity()).compareTo(delta) == 0;
+                && m.warehouseId().equals(warehouseId) && new BigDecimal(m.quantity()).compareTo(delta) == 0
+                && sameCost(stock.givenUnitCost(tenant, m.id()).orElse(null), unitCost);
         if (!same) {
             throw new BusinessRuleException(HttpStatus.CONFLICT, "idempotency_conflict");
         }
         return existing;
+    }
+
+    private static boolean sameCost(BigDecimal a, BigDecimal b) {
+        return a == null || b == null ? a == b : a.compareTo(b) == 0;
     }
 
     private Optional<TransferView> replayTransfer(UUID tenant, TransferRequest r) {
@@ -449,16 +471,16 @@ public class StockService {
 
     // ================= helpers =================
 
-    private static <T> Paged<T> paged(List<T> rows, int page, int size) {
+    static <T> Paged<T> paged(List<T> rows, int page, int size) {
         boolean hasMore = rows.size() > size;
         return new Paged<>(hasMore ? List.copyOf(rows.subList(0, size)) : rows, page, size, hasMore);
     }
 
-    private static int clampSize(int size) {
+    static int clampSize(int size) {
         return Math.min(Math.max(size, 1), MAX_PAGE_SIZE);
     }
 
-    private static int clampPage(int page) {
+    static int clampPage(int page) {
         return Math.min(Math.max(page, 0), MAX_PAGE);
     }
 

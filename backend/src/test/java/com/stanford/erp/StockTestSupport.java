@@ -1,7 +1,9 @@
 package com.stanford.erp;
 
+import static org.assertj.core.api.Assertions.assertThat;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
+import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.jsonPath;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
@@ -31,7 +33,8 @@ abstract class StockTestSupport extends AbstractPostgresTest {
             "organization.company.read", "organization.company.manage",
             "organization.structure.read", "organization.structure.manage",
             "inventory.product.read", "inventory.product.manage",
-            "inventory.stock.read", "inventory.stock.post", "inventory.stock.adjust", "platform.audit.read"};
+            "inventory.stock.read", "inventory.stock.post", "inventory.stock.adjust",
+            "inventory.cost.read", "inventory.cost.adjust", "platform.audit.read"};
 
     record Actor(UUID userId, String token) {}
 
@@ -100,6 +103,15 @@ abstract class StockTestSupport extends AbstractPostgresTest {
                 + ",\"idempotencyKey\":" + (key == null ? "null" : "\"" + key + "\"") + "}";
     }
 
+    /** Stock coming in at 10.00 each. */
+    static String arrive(String productId, String warehouseId, String quantity, String note, String key) {
+        return costing(move(productId, warehouseId, quantity, note, key), "10");
+    }
+
+    static String costing(String movement, String unitCost) {
+        return movement.replace("}", ",\"unitCost\":\"" + unitCost + "\"}");
+    }
+
     static String transferJson(String productId, String from, String to, String quantity, String key) {
         return "{\"productId\":\"" + productId + "\",\"fromWarehouseId\":\"" + from + "\",\"toWarehouseId\":\"" + to
                 + "\",\"quantity\":\"" + quantity + "\",\"note\":null,\"idempotencyKey\":"
@@ -108,7 +120,7 @@ abstract class StockTestSupport extends AbstractPostgresTest {
 
     /** Receives stock and insists it was accepted. */
     void receive(String productId, String warehouseId, String quantity) throws Exception {
-        call(post(stock(company1, "receipts")), admin, tenantA, move(productId, warehouseId, quantity, null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(productId, warehouseId, quantity, null, null))
                 .andExpect(status().isCreated());
     }
 
@@ -118,6 +130,24 @@ abstract class StockTestSupport extends AbstractPostgresTest {
                 admin, tenantA, null).andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
         List<String> found = JsonPath.read(body, "$.items[?(@.productId=='" + productId + "')].onHand");
         return found.isEmpty() ? "none" : found.get(0);
+    }
+
+    ResultActions valuation(String path) throws Exception {
+        return call(get(stock(company1, "valuation" + path)), admin, tenantA, null).andExpect(status().isOk());
+    }
+
+    /** What the company holds of a product and what it is worth, with both ledgers in agreement. */
+    void expectValue(String productId, String quantity, String unitCost, String value) throws Exception {
+        String body = valuation("?size=100").andReturn().getResponse().getContentAsString();
+        String row = "$.items[?(@.productId=='" + productId + "')]";
+        assertThat(JsonPath.<List<String>>read(body, row + ".quantity")).containsExactly(quantity);
+        assertThat(JsonPath.<List<String>>read(body, row + ".unitCost")).containsExactly(unitCost);
+        assertThat(JsonPath.<List<String>>read(body, row + ".value")).containsExactly(value);
+        expectValuesConsistent();
+    }
+
+    void expectValuesConsistent() throws Exception {
+        valuation("/reconciliation").andExpect(jsonPath("$.consistent").value(true));
     }
 
     // ---------------- parallel requests ----------------

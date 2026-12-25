@@ -12,7 +12,7 @@ import { useAuth } from '@/hooks/useAuth.js';
 import { useDebounced } from '@/hooks/useDebounced.js';
 import { useCompanies } from '@/modules/organization/useCompanies.js';
 import { listSalesOrders } from '@/modules/sales/salesApi.js';
-import { CompanyFilter, CompanyNeeded, FilterSelect, SearchBox } from '@/modules/sales/SalesFilters.jsx';
+import { CompanyFilter, CompanyNeeded, FilterSelect, SearchBox } from '@/components/ListFilters.jsx';
 import SalesStatus from '@/modules/sales/SalesStatus.jsx';
 import { SALES_STATUSES } from '@/modules/sales/salesStatuses.js';
 import { describeError } from '@/utils/errors.js';

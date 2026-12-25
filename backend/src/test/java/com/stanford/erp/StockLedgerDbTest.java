@@ -61,7 +61,7 @@ class StockLedgerDbTest extends AbstractPostgresTest {
 
     @Test
     void theApplicationRoleCannotRewriteHistory() {
-        insert("RECEIPT", "5", warehouse, null);
+        insert("TRANSFER_IN", "5", warehouse, UUID.randomUUID());   // the one kind that needs no value
         assertThatThrownBy(() -> asContext(user, tenant, () -> jdbc.update("update inventory.stock_movements set quantity = 99")))
                 .satisfies(error -> assertPostgresCauseContains(error, "permission denied"));
         assertThatThrownBy(() -> asContext(user, tenant, () -> jdbc.update("delete from inventory.stock_movements")))
@@ -70,12 +70,12 @@ class StockLedgerDbTest extends AbstractPostgresTest {
 
     @Test
     void evenTheDatabaseOwnerCannotRewriteHistory() {
-        insert("RECEIPT", "5", warehouse, null);
+        insert("TRANSFER_IN", "5", warehouse, UUID.randomUUID());   // the one kind that needs no value
         assertThatThrownBy(() -> adminJdbc().update("update inventory.stock_movements set note = 'tampered'"))
                 .hasMessageContaining("append-only");
         assertThatThrownBy(() -> adminJdbc().update("delete from inventory.stock_movements"))
                 .hasMessageContaining("append-only");
-        assertThatThrownBy(() -> adminJdbc().execute("truncate inventory.stock_movements"))
+        assertThatThrownBy(() -> adminJdbc().execute("truncate inventory.stock_movements cascade"))
                 .hasMessageContaining("append-only");
     }
 

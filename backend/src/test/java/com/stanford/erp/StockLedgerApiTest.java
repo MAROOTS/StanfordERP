@@ -17,7 +17,7 @@ class StockLedgerApiTest extends StockTestSupport {
 
     @Test
     void receiptsAndIssuesMoveTheBalance() throws Exception {
-        call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "100", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "100", null, null))
                 .andExpect(status().isCreated())
                 .andExpect(jsonPath("$.type").value("RECEIPT"))
                 .andExpect(jsonPath("$.quantity").value("100"))
@@ -54,14 +54,14 @@ class StockLedgerApiTest extends StockTestSupport {
 
     @Test
     void quantitiesMustFitTheUnitsPrecision() throws Exception {
-        call(post(stock(company1, "receipts")), admin, tenantA, move(flour, w1, "2.5", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(flour, w1, "2.5", null, null))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.quantity").value("2.500"));
-        call(post(stock(company1, "receipts")), admin, tenantA, move(flour, w1, "2.5555", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(flour, w1, "2.5555", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("too_many_decimals"));
-        call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "1.5", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "1.5", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("too_many_decimals"));
         for (String bad : new String[] {"0", "-1", "1000000000"}) {
-            call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, bad, null, null))
+            call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, bad, null, null))
                     .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("invalid_quantity"));
         }
         assertThat(onHand(flour, w1)).isEqualTo("2.500");
@@ -117,13 +117,13 @@ class StockLedgerApiTest extends StockTestSupport {
 
     @Test
     void onlyStockableActiveGoodsInTheRightCompanyCanMove() throws Exception {
-        call(post(stock(company1, "receipts")), admin, tenantA, move(service, w1, "1", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(service, w1, "1", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("not_stockable"));
-        call(post(stock(company1, "receipts")), admin, tenantA, move(tracked, w1, "1", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(tracked, w1, "1", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("tracking_not_supported"));
-        call(post(stock(company1, "receipts")), admin, tenantA, move(UUID.randomUUID().toString(), w1, "1", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(UUID.randomUUID().toString(), w1, "1", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("unknown_product"));
-        call(post(stock(company1, "receipts")), admin, tenantA, move(widget, wOther, "1", null, null))   // company 2's warehouse
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, wOther, "1", null, null))   // company 2's warehouse
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("unknown_warehouse"));
 
         // an archived product can still send its remaining stock out, but cannot take more in
@@ -131,7 +131,7 @@ class StockLedgerApiTest extends StockTestSupport {
         call(put("/api/v1/companies/" + company1 + "/products/" + widget), admin, tenantA,
                 "{\"name\":\"Widget\",\"description\":null,\"categoryId\":null,\"status\":\"ARCHIVED\",\"version\":0}")
                 .andExpect(status().isOk());
-        call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "1", null, null))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "1", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("product_archived"));
         call(post(stock(company1, "issues")), admin, tenantA, move(widget, w1, "4", null, null)).andExpect(status().isCreated());
     }
@@ -143,25 +143,25 @@ class StockLedgerApiTest extends StockTestSupport {
 
         call(get(stock(company1, "balances")), reader, tenantA, null).andExpect(status().isOk());
         call(get(stock(company1, "reconciliation")), reader, tenantA, null).andExpect(status().isOk());
-        call(post(stock(company1, "receipts")), reader, tenantA, move(widget, w1, "1", null, null))
+        call(post(stock(company1, "receipts")), reader, tenantA, arrive(widget, w1, "1", null, null))
                 .andExpect(status().isForbidden());
 
-        call(post(stock(company1, "receipts")), poster, tenantA, move(widget, w1, "5", null, null)).andExpect(status().isCreated());
+        call(post(stock(company1, "receipts")), poster, tenantA, arrive(widget, w1, "5", null, null)).andExpect(status().isCreated());
         call(post(stock(company1, "adjustments")), poster, tenantA, move(widget, w1, "1", "fix", null))
                 .andExpect(status().isForbidden());
     }
 
     @Test
     void retriesWithTheSameKeyPostOnceAndADifferentRequestIsRefused() throws Exception {
-        String first = call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "5", null, "retry-1"))
+        String first = call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "5", null, "retry-1"))
                 .andExpect(status().isCreated()).andReturn().getResponse().getContentAsString();
-        String second = call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "5", null, "retry-1"))
+        String second = call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "5", null, "retry-1"))
                 .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();   // 200: the original, not a new posting
 
         assertThat((String) JsonPath.read(second, "$.id")).isEqualTo(JsonPath.read(first, "$.id"));
         assertThat(onHand(widget, w1)).isEqualTo("5");
 
-        call(post(stock(company1, "receipts")), admin, tenantA, move(widget, w1, "9", null, "retry-1"))
+        call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, w1, "9", null, "retry-1"))
                 .andExpect(status().isConflict()).andExpect(jsonPath("$.error").value("idempotency_conflict"));
         assertThat(onHand(widget, w1)).isEqualTo("5");
 
@@ -212,7 +212,7 @@ class StockLedgerApiTest extends StockTestSupport {
 
         call(get(stock(company1, "balances")), adminB, tenantB, null).andExpect(status().isNotFound());
         call(get(stock(company1, "movements")), adminB, tenantB, null).andExpect(status().isNotFound());
-        call(post(stock(companyB, "receipts")), adminB, tenantB, move(widget, w1, "5", null, null))   // another tenant's ids
+        call(post(stock(companyB, "receipts")), adminB, tenantB, arrive(widget, w1, "5", null, null))   // another tenant's ids
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("unknown_product"));
         assertThat(onHand(widget, w1)).isEqualTo("10");
     }

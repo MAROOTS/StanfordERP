@@ -121,5 +121,6 @@ abstract class SalesTestSupport extends StockTestSupport {
                 .andExpect(jsonPath("$.items[0].reserved").value(reserved))
                 .andExpect(jsonPath("$.items[0].available").value(available));
         call(get(stock(company1, "reconciliation")), admin, tenantA, null).andExpect(jsonPath("$.consistent").value(true));
+        expectValuesConsistent();
     }
 }

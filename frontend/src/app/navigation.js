@@ -1,5 +1,5 @@
 import {
-    Boxes, Building2, ClipboardList, Contact, Globe, LayoutDashboard, Package, Ruler, ScrollText, ShieldCheck, ShoppingCart, Tags, Truck, Users,
+    Boxes, Building2, ClipboardList, Coins, Contact, Globe, LayoutDashboard, Package, Ruler, ScrollText, ShieldCheck, ShoppingCart, Tags, Truck, Users,
 } from 'lucide-react';
 
 // An item with a `permission` is only shown to users who hold it. Hiding is a courtesy:
@@ -25,6 +25,8 @@ export const NAV_GROUPS = [
                 description: 'The catalogue of goods and services' },
             { to: '/inventory/stock', label: 'Stock', icon: Boxes, permission: 'inventory.stock.read',
                 description: 'On-hand quantities and every stock movement' },
+            { to: '/inventory/value', label: 'Stock value', icon: Coins, permission: 'inventory.cost.read',
+                description: 'What the stock on hand cost' },
             { to: '/inventory/units', label: 'Units of measure', icon: Ruler, permission: 'inventory.product.read',
                 description: 'How products are counted' },
         ],
