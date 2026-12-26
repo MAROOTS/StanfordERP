@@ -10,4 +10,8 @@ public final class InventoryPermissions {
     public static final String STOCK_ADJUST = "inventory.stock.adjust";
     public static final String COST_READ = "inventory.cost.read";
     public static final String COST_ADJUST = "inventory.cost.adjust";
+    public static final String COUNT_READ = "inventory.count.read";
+    public static final String COUNT_RECORD = "inventory.count.record";
+    public static final String COUNT_APPROVE = "inventory.count.approve";
+    public static final String SETTINGS_MANAGE = "inventory.settings.manage";
 }

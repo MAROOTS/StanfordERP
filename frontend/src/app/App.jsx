@@ -17,6 +17,8 @@ import LoginPage from '@/modules/auth/LoginPage.jsx';
 import TenantPickerPage from '@/modules/auth/TenantPickerPage.jsx';
 import DashboardPage from '@/modules/dashboard/DashboardPage.jsx';
 import ProductsPage from '@/modules/inventory/ProductsPage.jsx';
+import StockCountPage from '@/modules/inventory/StockCountPage.jsx';
+import StockCountsPage from '@/modules/inventory/StockCountsPage.jsx';
 import StockPage from '@/modules/inventory/StockPage.jsx';
 import StockValuePage from '@/modules/inventory/StockValuePage.jsx';
 import UnitsPage from '@/modules/inventory/UnitsPage.jsx';
@@ -66,6 +68,8 @@ export default function App() {
                                 <Route path="companies/:companyId" element={guarded('organization.company.read', <CompanyDetailPage />)} />
                                 <Route path="inventory/products" element={guarded('inventory.product.read', <ProductsPage />)} />
                                 <Route path="inventory/stock" element={guarded('inventory.stock.read', <StockPage />)} />
+                                <Route path="inventory/counts" element={guarded('inventory.count.read', <StockCountsPage />)} />
+                                <Route path="inventory/counts/:companyId/:countId" element={guarded('inventory.count.read', <StockCountPage />)} />
                                 <Route path="inventory/value" element={guarded('inventory.cost.read', <StockValuePage />)} />
                                 <Route path="inventory/units" element={guarded('inventory.product.read', <UnitsPage />)} />
                                 <Route path="purchasing/orders" element={guarded('procurement.order.read', <OrdersPage />)} />

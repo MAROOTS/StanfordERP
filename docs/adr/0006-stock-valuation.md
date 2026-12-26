@@ -27,4 +27,4 @@ receipts will be averaged with the zero.
 ## Consequences
 - Movements of one product now wait for each other across all warehouses of a company.
 - For a supplier return valued at the average, the difference from the supplier's credit is a price variance for the accounting step.
-- Freight and duty are not added to the cost of receipts yet. FIFO, batches, serial numbers and stock counts are not built.
+- Freight and duty are not added to the cost of receipts yet. FIFO, batches and serial numbers are not built.
