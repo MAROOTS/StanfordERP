@@ -181,16 +181,26 @@ public class StockRepository {
     /** A movement caused by a document. The unique source line means it can only ever be posted once. */
     public UUID insertDocumentMovement(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId,
                                        String type, BigDecimal signedQuantity, BigDecimal unitCost, String sourceType, UUID sourceId,
-                                       UUID sourceLineId, String sourceNumber, Instant occurredAt, UUID userId,
-                                       String requestId) {
+                                       UUID sourceLineId, String sourceNumber, String note, Instant occurredAt,
+                                       UUID userId, String requestId) {
         return jdbc.queryForObject("""
                 insert into inventory.stock_movements
                   (tenant_id, company_id, product_id, warehouse_id, movement_type, quantity, unit_cost, source_type,
-                   source_id, source_line_id, source_number, occurred_at, created_by, request_id)
-                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                   source_id, source_line_id, source_number, note, occurred_at, created_by, request_id)
+                values (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 returning id
                 """, UUID.class, tenantId, companyId, productId, warehouseId, type, signedQuantity, unitCost, sourceType, sourceId,
-                sourceLineId, sourceNumber, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
+                sourceLineId, sourceNumber, note, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
+    }
+
+    /** Has this stock been corrected by anything else since that value entry? The caller holds the product's value lock. */
+    boolean correctedSince(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, long valueEntryNo, UUID ownMovement) {
+        return Boolean.TRUE.equals(jdbc.queryForObject("""
+                select exists (select 1 from inventory.stock_value_entries e
+                                 join inventory.stock_movements m on m.id = e.movement_id and m.tenant_id = e.tenant_id
+                                where e.tenant_id = ? and e.company_id = ? and e.product_id = ? and e.entry_no > ?
+                                  and m.warehouse_id = ? and m.movement_type = 'ADJUSTMENT' and m.id <> ?)
+                """, Boolean.class, tenantId, companyId, productId, valueEntryNo, warehouseId, ownMovement));
     }
 
     public Optional<MovementView> findMovement(UUID tenantId, UUID id) {

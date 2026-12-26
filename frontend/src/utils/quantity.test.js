@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkQuantity } from '@/utils/quantity.js';
+import { checkQuantity, showDifference } from '@/utils/quantity.js';
 
 describe('checkQuantity', () => {
     it('accepts valid quantities for the unit precision', () => {
@@ -27,8 +27,20 @@ describe('checkQuantity', () => {
         expect(checkQuantity('-1', 0, { signed: true })).toBeNull();
     });
 
+    it('accepts zero only where nothing is an answer', () => {
+        expect(checkQuantity('0', 0, { zero: true })).toBeNull();
+        expect(checkQuantity('0.0', 3, { zero: true })).toBeNull();
+        expect(checkQuantity('', 0, { zero: true })).toMatch(/Enter/);
+    });
+
     it('rejects absurdly large quantities', () => {
         expect(checkQuantity('1234567890', 0)).toMatch(/too large/);
         expect(checkQuantity('999999999', 0)).toBeNull();
+    });
+});
+
+describe('showDifference', () => {
+    it('always shows which way it went', () => {
+        expect(['-2.500', '3', '0', '0.000'].map(showDifference)).toEqual(['−2.500', '+3', '0', '0.000']);
     });
 });

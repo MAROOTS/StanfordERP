@@ -52,7 +52,7 @@ public class StockService {
      */
     public record DocumentLine(UUID id, UUID productId, BigDecimal quantity, BigDecimal unitCost) {}
 
-    private static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
+    static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
     private static final String NON_NEGATIVE = "stock_balances_non_negative";
     private static final String RESERVED_COVERED = "stock_balances_reserved_covered";
     private static final Set<String> TYPES = Set.of("RECEIPT", "ISSUE", "ADJUSTMENT", "TRANSFER_OUT", "TRANSFER_IN");
@@ -240,10 +240,41 @@ public class StockService {
         for (DocumentLine line : ordered) {
             BigDecimal signed = receiving ? line.quantity() : line.quantity().negate();
             UUID id = stock.insertDocumentMovement(ctx.tenantId(), companyId, line.productId(), warehouse.id(), type, signed,
-                    line.unitCost(), source.type(), source.id(), line.id(), source.number(), when, ctx.userId(),
+                    line.unitCost(), source.type(), source.id(), line.id(), source.number(), null, when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
             valuation.post(company, line.productId(), id, signed, line.unitCost());
             applyBalance(ctx.tenantId(), companyId, line.productId(), warehouse.id(), signed);
+        }
+    }
+
+    // ================= posting a stock count =================
+
+    /**
+     * What one counted line found. difference is never zero; valueEntryNo is the product's last value entry when it was
+     * counted. unitCost is only for found goods whose cost nobody knows.
+     */
+    record CountedDifference(UUID lineId, UUID productId, BigDecimal difference, BigDecimal unitCost, long valueEntryNo,
+                             Instant countedAt, String note) {}
+
+    /**
+     * Posts differences, not totals, so whatever was sold or received since the count stays right. A correction made
+     * since then is another matter: it may have fixed the same mistake, so that line has to be counted again.
+     */
+    @Transactional(propagation = Propagation.MANDATORY)
+    void postCount(CompanyRef company, UUID warehouseId, DocumentSource count, List<CountedDifference> lines) {
+        RequestContext ctx = ContextHolder.requireTenant();
+        UUID tenant = ctx.tenantId();
+        List<CountedDifference> ordered = lines.stream()
+                .sorted(Comparator.comparing((CountedDifference l) -> l.productId().toString())).toList();
+        for (CountedDifference line : ordered) {
+            UUID id = stock.insertDocumentMovement(tenant, company.id(), line.productId(), warehouseId, "ADJUSTMENT", line.difference(),
+                    line.unitCost(), count.type(), count.id(), line.lineId(), count.number(), line.note(), line.countedAt(),
+                    ctx.userId(), MDC.get(RequestIdFilter.MDC_KEY));
+            valuation.post(company, line.productId(), id, line.difference(), line.unitCost());
+            if (stock.correctedSince(tenant, company.id(), line.productId(), warehouseId, line.valueEntryNo(), id)) {
+                throw new BusinessRuleException(HttpStatus.CONFLICT, "count_outdated");
+            }
+            applyBalance(tenant, company.id(), line.productId(), warehouseId, line.difference());
         }
     }
 
@@ -300,7 +331,7 @@ public class StockService {
                 .sorted(Comparator.comparing((ReservedShipmentLine l) -> l.productId().toString())).toList();
         for (ReservedShipmentLine line : ordered) {
             UUID id = stock.insertDocumentMovement(tenant, companyId, line.productId(), warehouseId, "ISSUE", line.quantity().negate(),
-                    null, shipment.type(), shipment.id(), line.id(), shipment.number(), when, ctx.userId(),
+                    null, shipment.type(), shipment.id(), line.id(), shipment.number(), null, when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
             valuation.post(company, line.productId(), id, line.quantity().negate(), null);
             stock.decreaseReserved(tenant, companyId, line.productId(), warehouseId, line.quantity());
@@ -425,7 +456,7 @@ public class StockService {
 
     // ================= rules =================
 
-    private ProductView stockableProduct(UUID tenant, UUID companyId, UUID productId, boolean requireActive) {
+    ProductView stockableProduct(UUID tenant, UUID companyId, UUID productId, boolean requireActive) {
         ProductView p = inventory.findProduct(tenant, companyId, productId).orElseThrow(() -> bad("unknown_product"));
         if (!"GOODS".equals(p.kind())) {
             throw bad("not_stockable");
@@ -439,7 +470,7 @@ public class StockService {
         return p;
     }
 
-    private WarehouseRef warehouse(UUID companyId, UUID warehouseId, boolean requireActive) {
+    WarehouseRef warehouse(UUID companyId, UUID warehouseId, boolean requireActive) {
         WarehouseRef w = organization.findWarehouse(warehouseId)
                 .filter(x -> x.companyId().equals(companyId)).orElseThrow(() -> bad("unknown_warehouse"));
         if (requireActive && !"ACTIVE".equals(w.status())) {
