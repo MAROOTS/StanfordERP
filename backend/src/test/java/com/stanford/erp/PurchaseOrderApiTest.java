@@ -61,7 +61,6 @@ class PurchaseOrderApiTest extends PurchasingTestSupport {
                 {line(widget, "1", "-1", "0"), "invalid_price"},
                 {line(widget, "1", "1", "101"), "invalid_tax"},
                 {line(service, "1", "1", "0"), "not_stockable"},
-                {line(tracked, "1", "1", "0"), "tracking_not_supported"},
                 {line(UUID.randomUUID().toString(), "1", "1", "0"), "unknown_product"}};
         for (String[] c : cases) {
             call(post(orders(company1)), buyer, tenantA, orderJson(key(), c[0]))

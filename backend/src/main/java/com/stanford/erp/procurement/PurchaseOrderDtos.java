@@ -1,6 +1,7 @@
 package com.stanford.erp.procurement;
 
 import com.stanford.erp.procurement.GoodsReturnDtos.ReturnView;
+import com.stanford.erp.inventory.LotDtos.LotRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -74,7 +75,9 @@ public final class PurchaseOrderDtos {
 
     public record EndRequest(@NotNull Long version, @NotBlank @Size(max = 300) String reason) {}
 
-    public record ReceiptLineRequest(@NotNull UUID orderLineId, @NotNull BigDecimal quantity) {}
+    /** lots: which batches or serial numbers arrived, for a product tracked that way. */
+    public record ReceiptLineRequest(@NotNull UUID orderLineId, @NotNull BigDecimal quantity,
+                                     @Size(max = 500) List<@NotNull @Valid LotRequest> lots) {}
 
     public record ReceiptRequest(
             @NotNull UUID warehouseId,
@@ -98,15 +101,17 @@ public final class PurchaseOrderDtos {
                                String createdBy) {}
 
     /** outstanding: still expected. receivable: the most that may still be accepted, including the tolerance. */
-    public record OrderLineView(UUID id, int lineNo, UUID productId, String sku, String productName, UUID baseUomId,
+    public record OrderLineView(UUID id, int lineNo, UUID productId, String sku, String productName, String tracking, UUID baseUomId,
                                 String uomCode, int decimalPlaces, String description, String quantity, String unitPrice,
                                 String taxPercent, String netAmount, String taxAmount, String receivedQuantity,
                                 String outstandingQuantity, String receivableQuantity) {}
 
+    public record ReceiptLotView(String code, LocalDate expiresOn, String quantity, String returnableQuantity) {}
+
     /** returnable: what can still be corrected or returned. */
-    public record ReceiptLineView(UUID id, UUID orderLineId, String sku, String productName, String uomCode,
+    public record ReceiptLineView(UUID id, UUID orderLineId, String sku, String productName, String tracking, String uomCode,
                                   int decimalPlaces, String quantity, String unitCost, String returnedQuantity,
-                                  String returnableQuantity) {}
+                                  String returnableQuantity, List<ReceiptLotView> lots) {}
 
     public record ReceiptView(UUID id, String number, UUID orderId, UUID warehouseId, String warehouseCode,
                               String warehouseName, Instant receivedAt, String deliveryNote, String note,

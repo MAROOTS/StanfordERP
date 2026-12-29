@@ -7,6 +7,7 @@ import jakarta.validation.constraints.Pattern;
 import jakarta.validation.constraints.Size;
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.List;
 import java.util.UUID;
 
@@ -20,8 +21,8 @@ public final class StockCountDtos {
             @NotBlank @Size(max = 200) String reason,
             @NotBlank @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey) {}
 
-    /** Goods found that are not on the sheet. */
-    public record AddLineRequest(@NotNull UUID productId) {}
+    /** Goods found that are not on the sheet. A tracked product needs lotCode; expiresOn is for a batch nobody knew. */
+    public record AddLineRequest(@NotNull UUID productId, @Size(max = 60) String lotCode, LocalDate expiresOn) {}
 
     /** counted is what was found, in the product's unit; null takes back an entry made by mistake. */
     public record RecordRequest(BigDecimal counted, @Size(max = 300) String note, @NotNull Long version) {}
@@ -58,9 +59,10 @@ public final class StockCountDtos {
 
     /**
      * What the system expected stays hidden until the line has been counted. onHand is what it says now.
-     * problem, if any, stops the count from being posted: RECOUNT, SHORT, RESERVED or COST.
+     * problem, if any, stops the count from being posted: RECOUNT, SHORT, IN_STOCK, RESERVED or COST.
      */
-    public record LineView(UUID id, UUID productId, String sku, String productName, String uomCode, int decimalPlaces,
+    public record LineView(UUID id, UUID productId, String sku, String productName, String tracking, String lotCode,
+                           LocalDate expiresOn, String uomCode, int decimalPlaces,
                            String counted, String expected, String difference, String onHand, String value, String problem,
                            String note, String countedBy, Instant countedAt, long version) {}
 }

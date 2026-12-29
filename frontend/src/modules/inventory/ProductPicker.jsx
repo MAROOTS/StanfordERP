@@ -3,8 +3,8 @@ import { Package, Search, X } from 'lucide-react';
 import { useDebounced } from '@/hooks/useDebounced.js';
 import { listProducts } from '@/modules/inventory/inventoryApi.js';
 
-// Only stockable products are offered: goods that are not tracked by batch or serial number.
-const stockable = (p) => p.kind === 'GOODS' && p.tracking === 'NONE';
+// Services are never in stock.
+const stockable = (p) => p.kind === 'GOODS';
 
 export default function ProductPicker({ companyId, value, onChange, label = 'Product' }) {
     const [text, setText] = useState('');

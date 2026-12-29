@@ -11,14 +11,9 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import java.util.UUID;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.autoconfigure.web.servlet.AutoConfigureMockMvc;
-import org.springframework.test.web.servlet.ResultActions;
 
 @AutoConfigureMockMvc
 class StockCountApiTest extends StockCountTestSupport {
-
-    private static void refused(ResultActions result, int status, String error) throws Exception {
-        result.andExpect(status().is(status)).andExpect(jsonPath("$.error").value(error));
-    }
 
     @Test
     void aCountCorrectsTheStockOnceSomeoneElseApprovesIt() throws Exception {
@@ -144,7 +139,7 @@ class StockCountApiTest extends StockCountTestSupport {
         String lineId = idOf(call(post(counts("/" + id + "/lines")), counter, tenantA, body));
         call(post(counts("/" + id + "/lines")), counter, tenantA, body).andExpect(status().isOk()).andExpect(jsonPath("$.id").value(lineId));
         refused(call(post(counts("/" + id + "/lines")), counter, tenantA, "{\"productId\":\"" + service + "\"}"), 400, "not_stockable");
-        refused(call(post(counts("/" + id + "/lines")), counter, tenantA, "{\"productId\":\"" + tracked + "\"}"), 400, "tracking_not_supported");
+        refused(call(post(counts("/" + id + "/lines")), counter, tenantA, "{\"productId\":\"" + tracked + "\"}"), 400, "lots_required");
         counted(id, gadget, "4");
         counted(id, widget, "9");
         submitted(id);

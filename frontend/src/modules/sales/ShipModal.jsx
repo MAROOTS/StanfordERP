@@ -1,17 +1,21 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Button from '@/components/Button.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
 import Modal from '@/components/Modal.jsx';
 import TextField from '@/components/TextField.jsx';
-import { shipOrder } from '@/modules/sales/salesApi.js';
+import LotsField from '@/modules/inventory/LotsField.jsx';
+import { listShippableLots, shipOrder } from '@/modules/sales/salesApi.js';
 import { describeError } from '@/utils/errors.js';
 import { newKey } from '@/utils/idempotency.js';
+import { resolveLots } from '@/utils/lots.js';
 import { checkQuantity } from '@/utils/quantity.js';
 
 export default function ShipModal({ order, onClose, onSaved }) {
     const held = order.lines.filter((l) => Number(l.reservedQuantity) > 0);
     // Starts with everything that is ready to go.
     const [quantities, setQuantities] = useState(() => Object.fromEntries(held.map((l) => [l.id, l.reservedQuantity])));
+    const [lots, setLots] = useState({});
+    const [choices, setChoices] = useState({});
     const [form, setForm] = useState({ carrier: '', trackingNumber: '', note: '' });
     const [key] = useState(newKey);
     const [saving, setSaving] = useState(false);
@@ -20,7 +24,22 @@ export default function ShipModal({ order, onClose, onSaved }) {
 
     const entered = held.filter((l) => !/^0*\.?0*$/.test(quantities[l.id].trim()));
     const problem = (l) => (entered.includes(l) ? checkQuantity(quantities[l.id], l.decimalPlaces) : null);
-    const ready = entered.length > 0 && entered.every((l) => !problem(l));
+    const lotLine = (l) => ({
+        tracking: l.tracking, quantity: quantities[l.id].trim(), decimals: l.decimalPlaces, choices: choices[l.id] ?? null, suggest: true, value: lots[l.id],
+    });
+    const ready = entered.length > 0 && entered.every((l) => !problem(l) && !resolveLots(lotLine(l)).problem);
+
+    useEffect(() => {
+        let cancelled = false;
+        order.lines.filter((l) => l.tracking !== 'NONE' && Number(l.reservedQuantity) > 0).forEach((l) => {
+            listShippableLots(order.companyId, order.id, l.id)
+                .then((rows) => !cancelled && setChoices((all) => ({ ...all, [l.id]: rows })))
+                .catch((err) => !cancelled && setError(describeError(err)));
+        });
+        return () => {
+            cancelled = true;
+        };
+    }, [order]);
 
     async function onSubmit(event) {
         event.preventDefault();
@@ -32,7 +51,7 @@ export default function ShipModal({ order, onClose, onSaved }) {
                 trackingNumber: form.trackingNumber.trim() || null,
                 note: form.note.trim() || null,
                 idempotencyKey: key,
-                lines: entered.map((l) => ({ orderLineId: l.id, quantity: quantities[l.id].trim() })),
+                lines: entered.map((l) => ({ orderLineId: l.id, quantity: quantities[l.id].trim(), lots: resolveLots(lotLine(l)).lots })),
             });
             onSaved(`${shipment.number} recorded. Stock is updated.`);
         } catch (err) {
@@ -51,9 +70,12 @@ export default function ShipModal({ order, onClose, onSaved }) {
                )}>
             <form id="ship-form" onSubmit={onSubmit} className="grid gap-4">
                 {held.map((l) => (
-                    <TextField key={l.id} label={`${l.sku} · ${l.productName} (${l.uomCode})`} inputMode="decimal" autoComplete="off"
-                               value={quantities[l.id]} onChange={(e) => setQuantities((all) => ({ ...all, [l.id]: e.target.value }))}
-                               hint={problem(l) ?? `${l.reservedQuantity} reserved. ${l.shippedQuantity} of ${l.quantity} shipped so far.`} />
+                    <div key={l.id} className="grid gap-2">
+                        <TextField label={`${l.sku} · ${l.productName} (${l.uomCode})`} inputMode="decimal" autoComplete="off"
+                                   value={quantities[l.id]} onChange={(e) => setQuantities((all) => ({ ...all, [l.id]: e.target.value }))}
+                                   hint={problem(l) ?? `${l.reservedQuantity} reserved. ${l.shippedQuantity} of ${l.quantity} shipped so far.`} />
+                        {entered.includes(l) && !problem(l) && <LotsField line={lotLine(l)} name={l.sku} onChange={(value) => setLots((all) => ({ ...all, [l.id]: value }))} />}
+                    </div>
                 ))}
                 <TextField label="Carrier (optional)" maxLength={100} value={form.carrier} onChange={set('carrier')} />
                 <TextField label="Tracking number (optional)" maxLength={100} value={form.trackingNumber} onChange={set('trackingNumber')} />

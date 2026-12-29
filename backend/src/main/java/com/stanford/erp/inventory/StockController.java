@@ -54,10 +54,11 @@ public class StockController {
     public Paged<MovementView> movements(@PathVariable UUID companyId,
                                          @RequestParam(required = false) UUID warehouseId,
                                          @RequestParam(required = false) UUID productId,
+                                         @RequestParam(required = false) UUID lotId,
                                          @RequestParam(required = false) String type,
                                          @RequestParam(defaultValue = "0") int page,
                                          @RequestParam(defaultValue = "25") int size) {
-        return service.movements(companyId, warehouseId, productId, type, page, size);
+        return service.movements(companyId, warehouseId, productId, lotId, type, page, size);
     }
 
     @GetMapping("/reconciliation")

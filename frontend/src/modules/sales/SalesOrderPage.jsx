@@ -11,6 +11,7 @@ import Skeleton from '@/components/Skeleton.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
 import { useToast } from '@/hooks/useToast.js';
 import EndOrderModal from '@/modules/documents/EndOrderModal.jsx';
+import LotList from '@/modules/inventory/LotList.jsx';
 import QuoteModal from '@/modules/sales/QuoteModal.jsx';
 import { getSalesOrder, salesOrderAction } from '@/modules/sales/salesApi.js';
 import SalesOrderForm from '@/modules/sales/SalesOrderForm.jsx';
@@ -186,7 +187,7 @@ export default function SalesOrderPage() {
                             <p className="text-xs text-slate-500">{new Date(s.shippedAt).toLocaleString()} · by {s.createdBy}</p>
                         </div>
                         <ul className="mt-2 text-sm text-slate-700">
-                            {s.lines.map((l) => <li key={l.id}>{l.quantity} {l.uomCode} · {l.sku} {l.productName}</li>)}
+                            {s.lines.map((l) => <li key={l.id}>{l.quantity} {l.uomCode} · {l.sku} {l.productName}<LotList lots={l.lots} /></li>)}
                         </ul>
                         {(s.carrier || s.trackingNumber || s.note) && (
                             <p className="mt-2 text-xs text-slate-500">{[s.carrier, s.trackingNumber && `Tracking ${s.trackingNumber}`, s.note].filter(Boolean).join(' · ')}</p>

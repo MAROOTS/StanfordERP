@@ -130,7 +130,7 @@ export default function StockCountPage() {
             </Card>
 
             <div className="mb-4 flex flex-wrap items-center gap-3">
-                <SearchBox label="Search by SKU or product name" value={search} onChange={fromStart(setSearch)} />
+                <SearchBox label="Search by SKU, product, batch or serial number" value={search} onChange={fromStart(setSearch)} />
                 <FilterSelect label="Show" value={show} onChange={fromStart(setShow)}>
                     <option value="ALL">All products</option>
                     <option value="UNCOUNTED">Not counted</option>
@@ -170,7 +170,7 @@ export default function StockCountPage() {
 
             {dialog === 'add' && (
                 <AddFoundModal count={count} onClose={() => setDialog(null)}
-                               onAdded={(l) => { setDialog(null); setShow('ALL'); setSearch(l.sku); setPage(0); setReloadKey((k) => k + 1); toast.success(`${l.sku} is on the sheet`); }} />
+                               onAdded={(l) => { setDialog(null); setShow('ALL'); setSearch(l.lotCode ?? l.sku); setPage(0); setReloadKey((k) => k + 1); toast.success(`${l.sku} is on the sheet`); }} />
             )}
             {dialog === 'submit' && <SubmitCountModal count={count} onClose={() => setDialog(null)} submit={(body) => act('submit', body, 'Count submitted for approval')} />}
             {dialog === 'approve' && <ApproveCountModal count={count} onClose={() => setDialog(null)} submit={(body) => act('approve', body, 'Count posted. The stock is corrected.')} />}

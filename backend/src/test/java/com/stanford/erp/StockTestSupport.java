@@ -7,8 +7,11 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
 import com.jayway.jsonpath.JsonPath;
+import java.time.LocalDate;
+import java.time.ZoneId;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.Callable;
 import java.util.concurrent.CountDownLatch;
@@ -112,6 +115,39 @@ abstract class StockTestSupport extends AbstractPostgresTest {
         return movement.replace("}", ",\"unitCost\":\"" + unitCost + "\"}");
     }
 
+    /** Adds batches or serial numbers to a movement or a document line. Each is "code", "code/quantity" or "code/quantity/expiry". */
+    static String withLots(String json, String... lots) {
+        List<String> parts = new ArrayList<>();
+        for (String lot : lots) {
+            String[] p = lot.split("/");
+            parts.add("{\"code\":\"" + p[0] + "\"" + (p.length > 1 ? ",\"quantity\":\"" + p[1] + "\"" : "")
+                    + (p.length > 2 ? ",\"expiresOn\":\"" + p[2] + "\"" : "") + "}");
+        }
+        return json.substring(0, json.length() - 1) + ",\"lots\":[" + String.join(",", parts) + "]}";
+    }
+
+    /** A date where the company is, so many days from now. */
+    static LocalDate day(int fromToday) {
+        return LocalDate.now(ZoneId.of("Africa/Nairobi")).plusDays(fromToday);
+    }
+
+    void receiveLots(String productId, String warehouseId, String quantity, String... lots) throws Exception {
+        call(post(stock(company1, "receipts")), admin, tenantA, withLots(arrive(productId, warehouseId, quantity, null, null), lots))
+                .andExpect(status().isCreated());
+    }
+
+    /** The batches or serial numbers in a warehouse, as "code/quantity", soonest to expire first. */
+    List<String> inStock(String productId, String warehouseId) throws Exception {
+        String body = call(get(stock(company1, "lots/choices") + "?warehouseId=" + warehouseId + "&productId=" + productId), admin, tenantA, null)
+                .andExpect(status().isOk()).andReturn().getResponse().getContentAsString();
+        List<Map<String, Object>> found = JsonPath.read(body, "$");
+        return found.stream().map(l -> l.get("code") + "/" + l.get("onHand")).toList();
+    }
+
+    static ResultActions refused(ResultActions result, int status, String error) throws Exception {
+        return result.andExpect(status().is(status)).andExpect(jsonPath("$.error").value(error));
+    }
+
     static String transferJson(String productId, String from, String to, String quantity, String key) {
         return "{\"productId\":\"" + productId + "\",\"fromWarehouseId\":\"" + from + "\",\"toWarehouseId\":\"" + to
                 + "\",\"quantity\":\"" + quantity + "\",\"note\":null,\"idempotencyKey\":"
@@ -194,7 +230,7 @@ abstract class StockTestSupport extends AbstractPostgresTest {
                 "{\"code\":\"" + code + "\",\"name\":\"" + code + " store\"}"));
     }
 
-    private String createProduct(String sku, String name, String unitId, String kind, String tracking) throws Exception {
+    String createProduct(String sku, String name, String unitId, String kind, String tracking) throws Exception {
         return idOf(call(post("/api/v1/companies/" + company1 + "/products"), admin, tenantA,
                 "{\"sku\":\"" + sku + "\",\"name\":\"" + name + "\",\"description\":null,\"categoryId\":null,\"baseUomId\":\""
                         + unitId + "\",\"kind\":\"" + kind + "\",\"tracking\":\"" + tracking + "\"}"));

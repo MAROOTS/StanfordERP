@@ -3,9 +3,11 @@ import Button from '@/components/Button.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
 import Modal from '@/components/Modal.jsx';
 import TextField, { SelectField } from '@/components/TextField.jsx';
+import LotsField from '@/modules/inventory/LotsField.jsx';
 import { listPurchasingWarehouses, returnGoods } from '@/modules/procurement/procurementApi.js';
 import { describeError } from '@/utils/errors.js';
 import { newKey } from '@/utils/idempotency.js';
+import { resolveLots } from '@/utils/lots.js';
 import { checkQuantity } from '@/utils/quantity.js';
 
 const KINDS = {
@@ -26,6 +28,7 @@ export default function ReturnModal({ kind, order, receipt, onClose, onSaved }) 
     const [warehouses, setWarehouses] = useState([]);
     const [warehouseId, setWarehouseId] = useState(receipt.warehouseId);
     const [quantities, setQuantities] = useState({});
+    const [lots, setLots] = useState({});
     const [replacement, setReplacement] = useState(false);
     const [reason, setReason] = useState('');
     const [reference, setReference] = useState('');
@@ -47,7 +50,12 @@ export default function ReturnModal({ kind, order, receipt, onClose, onSaved }) 
     const quantity = (l) => (quantities[l.id] ?? '').trim();
     const entered = lines.filter((l) => quantity(l) !== '');
     const problem = (l) => (quantity(l) === '' ? null : checkQuantity(quantity(l), l.decimalPlaces));
-    const ready = entered.length > 0 && entered.every((l) => !problem(l)) && reason.trim() !== '';
+    // Only what came with this receipt can go back.
+    const lotLine = (l) => ({
+        tracking: l.tracking, quantity: quantity(l), decimals: l.decimalPlaces, value: lots[l.id],
+        choices: l.lots.filter((x) => Number(x.returnableQuantity) > 0).map((x) => ({ code: x.code, expiresOn: x.expiresOn, onHand: x.returnableQuantity })),
+    });
+    const ready = entered.length > 0 && entered.every((l) => !problem(l) && !resolveLots(lotLine(l)).problem) && reason.trim() !== '';
     // The receiving warehouse may have been archived since; goods can still leave it.
     const options = warehouses.some((w) => w.id === receipt.warehouseId) ? warehouses
         : [{ id: receipt.warehouseId, code: receipt.warehouseCode, name: receipt.warehouseName }, ...warehouses];
@@ -64,7 +72,7 @@ export default function ReturnModal({ kind, order, receipt, onClose, onSaved }) 
                 reason: reason.trim(),
                 supplierReference: reference.trim() || null,
                 idempotencyKey: key,
-                lines: entered.map((l) => ({ receiptLineId: l.id, quantity: quantity(l) })),
+                lines: entered.map((l) => ({ receiptLineId: l.id, quantity: quantity(l), lots: resolveLots(lotLine(l)).lots })),
             });
             onSaved(`${result.number} recorded. Stock is updated.`);
         } catch (err) {
@@ -89,9 +97,12 @@ export default function ReturnModal({ kind, order, receipt, onClose, onSaved }) 
                     </SelectField>
                 )}
                 {lines.map((l) => (
-                    <TextField key={l.id} label={`${l.sku} · ${l.productName} (${l.uomCode})`} inputMode="decimal" autoComplete="off"
-                               value={quantities[l.id] ?? ''} onChange={(e) => setQuantities((all) => ({ ...all, [l.id]: e.target.value }))}
-                               hint={problem(l) ?? `At most ${l.returnableQuantity}. Leave empty to skip.`} />
+                    <div key={l.id} className="grid gap-2">
+                        <TextField label={`${l.sku} · ${l.productName} (${l.uomCode})`} inputMode="decimal" autoComplete="off"
+                                   value={quantities[l.id] ?? ''} onChange={(e) => setQuantities((all) => ({ ...all, [l.id]: e.target.value }))}
+                                   hint={problem(l) ?? `At most ${l.returnableQuantity}. Leave empty to skip.`} />
+                        {entered.includes(l) && !problem(l) && <LotsField line={lotLine(l)} name={l.sku} onChange={(value) => setLots((all) => ({ ...all, [l.id]: value }))} />}
+                    </div>
                 ))}
                 {returning && order.status !== 'CLOSED' && (
                     <label className="flex items-start gap-3 text-sm text-slate-700">

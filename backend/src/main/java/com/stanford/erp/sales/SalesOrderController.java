@@ -1,6 +1,7 @@
 package com.stanford.erp.sales;
 
 import com.stanford.erp.sales.CustomerDtos.Page;
+import com.stanford.erp.inventory.LotDtos.LotChoice;
 import com.stanford.erp.sales.SalesOrderDtos.EndRequest;
 import com.stanford.erp.sales.SalesOrderDtos.OrderCreateRequest;
 import com.stanford.erp.sales.SalesOrderDtos.OrderSummary;
@@ -94,6 +95,11 @@ public class SalesOrderController {
     @PostMapping("/sales-orders/{id}/close")
     public OrderView close(@PathVariable UUID companyId, @PathVariable UUID id, @Valid @RequestBody EndRequest body) {
         return service.close(companyId, id, body);
+    }
+
+    @GetMapping("/sales-orders/{id}/lines/{lineId}/lots")
+    public List<LotChoice> shippableLots(@PathVariable UUID companyId, @PathVariable UUID id, @PathVariable UUID lineId) {
+        return service.shippableLots(companyId, id, lineId);
     }
 
     @PostMapping("/sales-orders/{id}/shipments")

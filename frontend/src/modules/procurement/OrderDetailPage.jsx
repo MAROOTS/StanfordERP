@@ -12,6 +12,7 @@ import Skeleton from '@/components/Skeleton.jsx';
 import { useAuth } from '@/hooks/useAuth.js';
 import { useToast } from '@/hooks/useToast.js';
 import EndOrderModal from '@/modules/documents/EndOrderModal.jsx';
+import LotList from '@/modules/inventory/LotList.jsx';
 import OrderForm from '@/modules/procurement/OrderForm.jsx';
 import OrderStatus from '@/modules/procurement/OrderStatus.jsx';
 import { getOrder, orderAction } from '@/modules/procurement/procurementApi.js';
@@ -168,6 +169,7 @@ export default function OrderDetailPage() {
                                 <li key={l.id}>
                                     {l.quantity} {l.uomCode} · {l.sku} {l.productName}
                                     {Number(l.returnedQuantity) > 0 && <span className="text-rose-600"> ({l.returnedQuantity} taken back)</span>}
+                                    <LotList lots={l.lots} />
                                 </li>
                             ))}
                         </ul>
@@ -197,7 +199,7 @@ export default function OrderDetailPage() {
                                     <p className="text-xs text-slate-500">{new Date(r.returnedAt).toLocaleString()} · from {r.receiptNumber} · {r.warehouseCode} · by {r.createdBy}</p>
                                 </div>
                                 <ul className="mt-2 text-sm text-slate-700">
-                                    {r.lines.map((l) => <li key={l.id}>−{l.quantity} {l.uomCode} · {l.sku} {l.productName}</li>)}
+                                    {r.lines.map((l) => <li key={l.id}>−{l.quantity} {l.uomCode} · {l.sku} {l.productName}<LotList lots={l.lots} /></li>)}
                                 </ul>
                                 <p className="mt-2 text-xs text-slate-500">{[r.reason, r.supplierReference && `Supplier reference ${r.supplierReference}`].filter(Boolean).join(' · ')}</p>
                             </Card>

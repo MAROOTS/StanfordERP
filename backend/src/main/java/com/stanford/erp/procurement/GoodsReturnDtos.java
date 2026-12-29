@@ -1,5 +1,7 @@
 package com.stanford.erp.procurement;
 
+import com.stanford.erp.inventory.LotDtos.LotQuantity;
+import com.stanford.erp.inventory.LotDtos.LotRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -14,7 +16,9 @@ import java.util.UUID;
 public final class GoodsReturnDtos {
     private GoodsReturnDtos() {}
 
-    public record ReturnLineRequest(@NotNull UUID receiptLineId, @NotNull BigDecimal quantity) {}
+    /** lots: which batches or serial numbers go back, for a product tracked that way. They must be from that receipt line. */
+    public record ReturnLineRequest(@NotNull UUID receiptLineId, @NotNull BigDecimal quantity,
+                                    @Size(max = 500) List<@NotNull @Valid LotRequest> lots) {}
 
     /**
      * CORRECTION: the receipt was wrong. RETURN: the goods were sent back. warehouseId and replacementExpected only
@@ -31,7 +35,7 @@ public final class GoodsReturnDtos {
             @NotBlank @Size(max = 100) @Pattern(regexp = "^[A-Za-z0-9._:-]+$") String idempotencyKey) {}
 
     public record ReturnLineView(UUID id, UUID receiptLineId, String sku, String productName, String uomCode,
-                                 String quantity) {}
+                                 String quantity, List<LotQuantity> lots) {}
 
     /** reopensOrder: the order waits for these goods again. */
     public record ReturnView(UUID id, String number, String kind, UUID receiptId, String receiptNumber,

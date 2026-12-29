@@ -24,4 +24,4 @@
   means cancelling or closing it.
 - A shipment cannot be undone and customer returns do not exist yet.
 - Shipments carry no unit cost until valuation (step 15). There are no credit limits until receivables (step 17).
-- Only goods without batch or serial tracking can be sold, as in purchasing.
+- Only stockable goods can be sold, as in purchasing. For batches and serial numbers see ADR-0008.

@@ -26,5 +26,5 @@
 - A count that would leave less than is reserved for sales orders cannot be posted until an order is cancelled or closed,
   or the line is cleared.
 - A posted count cannot be undone; a new count or an adjustment corrects it.
-- At most 5,000 products per count. Larger warehouses count by category.
-- Counts are by product. Batches and serial numbers will add their own lines.
+- At most 5,000 lines per count. Larger warehouses count by category.
+- Tracked products have a line for each batch or serial number (ADR-0008).

@@ -22,7 +22,7 @@
    idempotency key; a fingerprint of the request tells a retry from a reused key.
 
 ## Consequences
-- Only stockable, untracked goods can be ordered. Services, and products tracked by batch or serial number, are refused.
+- Only stockable goods can be ordered. Services are refused. For batches and serial numbers see ADR-0008.
 - Correcting a wrong receipt and returning goods are covered by ADR-0004.
 - Tax is a percentage per line until effective-dated tax codes arrive, and the single approval step stands in for the
   workflow engine.

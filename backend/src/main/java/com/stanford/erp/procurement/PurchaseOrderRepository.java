@@ -1,9 +1,11 @@
 package com.stanford.erp.procurement;
 
 import com.stanford.erp.platform.document.Decimals;
+import com.stanford.erp.procurement.GoodsReturnRepository.ReceiptLot;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderLineView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderSummary;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptLineView;
+import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptLotView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.SettingsView;
 import java.math.BigDecimal;
@@ -19,6 +21,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.jdbc.core.RowMapper;
 import org.springframework.stereotype.Repository;
@@ -34,7 +37,7 @@ public class PurchaseOrderRepository {
                   String createdBy, UUID editedById, String approvedBy, Instant approvedAt, boolean selfApproved,
                   String endReason, long version) {}
 
-    record Line(UUID id, int lineNo, UUID productId, String sku, String productName, UUID baseUomId, String uomCode,
+    record Line(UUID id, int lineNo, UUID productId, String sku, String productName, String tracking, UUID baseUomId, String uomCode,
                 int decimalPlaces, String description, BigDecimal quantity, BigDecimal unitPrice, BigDecimal taxPercent,
                 BigDecimal netAmount, BigDecimal taxAmount, BigDecimal maxReceivable, BigDecimal received) {}
 
@@ -56,15 +59,17 @@ public class PurchaseOrderRepository {
 
     private static final RowMapper<Line> LINE = (rs, i) -> new Line(
             uuid(rs, "id"), rs.getInt("line_no"), uuid(rs, "product_id"), rs.getString("sku"),
-            rs.getString("product_name"), uuid(rs, "base_uom_id"), rs.getString("uom_code"), rs.getInt("decimal_places"),
+            rs.getString("product_name"), rs.getString("tracking"), uuid(rs, "base_uom_id"), rs.getString("uom_code"), rs.getInt("decimal_places"),
             rs.getString("description"), rs.getBigDecimal("quantity"), rs.getBigDecimal("unit_price"),
             rs.getBigDecimal("tax_percent"), rs.getBigDecimal("net_amount"), rs.getBigDecimal("tax_amount"),
             rs.getBigDecimal("max_receivable"), rs.getBigDecimal("received_quantity"));
 
     private final JdbcTemplate jdbc;
+    private final GoodsReturnRepository returns;
 
-    public PurchaseOrderRepository(JdbcTemplate jdbc) {
+    public PurchaseOrderRepository(JdbcTemplate jdbc, GoodsReturnRepository returns) {
         this.jdbc = jdbc;
+        this.returns = returns;
     }
 
     private static UUID uuid(ResultSet rs, String column) throws SQLException {
@@ -166,7 +171,7 @@ public class PurchaseOrderRepository {
 
     public List<Line> lines(UUID tenantId, UUID orderId) {
         return jdbc.query("""
-                select l.*, p.sku, p.name as product_name, p.base_uom_id, u.code as uom_code, u.decimal_places
+                select l.*, p.sku, p.name as product_name, p.tracking, p.base_uom_id, u.code as uom_code, u.decimal_places
                 from procurement.purchase_order_lines l
                 join inventory.products p on p.id = l.product_id and p.tenant_id = l.tenant_id
                 join inventory.units_of_measure u on u.id = p.base_uom_id and u.tenant_id = p.tenant_id
@@ -300,9 +305,11 @@ public class PurchaseOrderRepository {
 
     /** The receipts of an order, oldest first, each with its lines. */
     public List<ReceiptView> receipts(UUID tenantId, UUID orderId) {
+        Map<UUID, List<ReceiptLotView>> lots = returns.receiptLots(tenantId, orderId).stream().collect(Collectors.groupingBy(
+                ReceiptLot::receiptLineId, Collectors.mapping(ReceiptLot::view, Collectors.toList())));
         Map<UUID, List<ReceiptLineView>> lines = new LinkedHashMap<>();
         jdbc.query("""
-                select r.id, r.receipt_id, r.order_line_id, p.sku, p.name, u.code as uom_code, u.decimal_places,
+                select r.id, r.receipt_id, r.order_line_id, p.sku, p.name, p.tracking, u.code as uom_code, u.decimal_places,
                        r.quantity, r.unit_cost, r.returned_quantity
                 from procurement.goods_receipt_lines r
                 join procurement.purchase_order_lines l on l.id = r.order_line_id and l.tenant_id = r.tenant_id
@@ -312,12 +319,12 @@ public class PurchaseOrderRepository {
                 """, rs -> {
                     lines.computeIfAbsent(uuid(rs, "receipt_id"), k -> new ArrayList<>()).add(new ReceiptLineView(
                             uuid(rs, "id"), uuid(rs, "order_line_id"), rs.getString("sku"), rs.getString("name"),
-                            rs.getString("uom_code"), rs.getInt("decimal_places"),
+                            rs.getString("tracking"), rs.getString("uom_code"), rs.getInt("decimal_places"),
                             Decimals.atLeast(rs.getBigDecimal("quantity"), rs.getInt("decimal_places")),
                             Decimals.plain(rs.getBigDecimal("unit_cost")),
                             Decimals.atLeast(rs.getBigDecimal("returned_quantity"), rs.getInt("decimal_places")),
                             Decimals.atLeast(rs.getBigDecimal("quantity").subtract(rs.getBigDecimal("returned_quantity")),
-                                    rs.getInt("decimal_places"))));
+                                    rs.getInt("decimal_places")), lots.getOrDefault(uuid(rs, "id"), List.of())));
                 }, tenantId, orderId);
         return jdbc.query("""
                 select g.*, w.code as warehouse_code, w.name as warehouse_name, u.display_name
@@ -335,8 +342,8 @@ public class PurchaseOrderRepository {
     static OrderLineView view(Line l, String currency) {
         BigDecimal zero = BigDecimal.ZERO;
         BigDecimal receivable = l.maxReceivable() == null ? zero : l.maxReceivable().subtract(l.received()).max(zero);
-        return new OrderLineView(l.id(), l.lineNo(), l.productId(), l.sku(), l.productName(), l.baseUomId(), l.uomCode(),
-                l.decimalPlaces(), l.description(), Decimals.atLeast(l.quantity(), l.decimalPlaces()),
+        return new OrderLineView(l.id(), l.lineNo(), l.productId(), l.sku(), l.productName(), l.tracking(), l.baseUomId(),
+                l.uomCode(), l.decimalPlaces(), l.description(), Decimals.atLeast(l.quantity(), l.decimalPlaces()),
                 Decimals.money(l.unitPrice(), currency), Decimals.plain(l.taxPercent()),
                 Decimals.money(l.netAmount(), currency), Decimals.money(l.taxAmount(), currency),
                 Decimals.atLeast(l.received(), l.decimalPlaces()),

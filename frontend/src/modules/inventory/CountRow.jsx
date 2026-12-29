@@ -19,7 +19,7 @@ function toNextInput(event) {
     else event.target.blur();
 }
 
-/** One product on the sheet. It saves itself when you leave the field. */
+/** One product on the sheet, or one batch or serial number of it. It saves itself when you leave the field. */
 export default function CountRow({ companyId, countId, initial, editable, showValue, onSaved }) {
     const [line, setLine] = useState(initial);
     const [counted, setCounted] = useState(initial.counted ?? '');
@@ -64,6 +64,7 @@ export default function CountRow({ companyId, countId, initial, editable, showVa
         if (text !== (saved.current.note ?? null)) save({ note: text });
     }
 
+    const name = line.lotCode ? `${line.sku} ${line.lotCode}` : line.sku;
     const problem = COUNT_PROBLEMS[line.problem];
     const difference = line.difference === null ? null : showDifference(line.difference);
     const movedSince = line.problem !== 'RECOUNT' && line.onHand !== null && line.onHand !== line.expected;
@@ -73,6 +74,13 @@ export default function CountRow({ companyId, countId, initial, editable, showVa
             <td className="px-5 py-3.5">
                 <p className="font-medium text-slate-900">{line.productName}</p>
                 <p className="font-mono text-xs text-slate-500">{line.sku}</p>
+                {line.lotCode && (
+                    <p className="mt-0.5 text-xs text-slate-600">
+                        {line.tracking === 'SERIAL' ? 'Serial number' : 'Batch'} <span className="font-mono font-semibold text-slate-800">{line.lotCode}</span>
+                        {line.expiresOn && ` · expires ${line.expiresOn}`}
+                        {line.tracking === 'SERIAL' && editable && <span className="text-slate-400"> · 1 if it is there, 0 if not</span>}
+                    </p>
+                )}
                 {problem && (
                     <p className="mt-1.5 max-w-sm text-xs text-amber-700">
                         <Badge tone="amber">{problem.label}</Badge> {problem.help}
@@ -85,7 +93,7 @@ export default function CountRow({ companyId, countId, initial, editable, showVa
             </td>
             <td className="whitespace-nowrap px-5 py-3 text-right" aria-busy={busy}>
                 {editable ? (
-                    <input data-counted aria-label={`Counted ${line.sku}`} inputMode="decimal" autoComplete="off" value={counted}
+                    <input data-counted aria-label={`Counted ${name}`} inputMode="decimal" autoComplete="off" value={counted}
                            className={`${INPUT} w-28 text-right font-mono tabular-nums ${busy ? 'opacity-60' : ''}`}
                            onChange={(e) => setCounted(e.target.value)} onBlur={leaveCounted} onKeyDown={toNextInput} />
                 ) : (
@@ -103,7 +111,7 @@ export default function CountRow({ companyId, countId, initial, editable, showVa
             {showValue && <td className="whitespace-nowrap px-5 py-3.5 text-right font-mono tabular-nums text-slate-600">{line.value === null ? '–' : groupDigits(line.value)}</td>}
             <td className="px-5 py-3">
                 {editable ? (
-                    <input aria-label={`Note for ${line.sku}`} placeholder="Note" maxLength={300} value={note} className={`${INPUT} w-full min-w-36`}
+                    <input aria-label={`Note for ${name}`} placeholder="Note" maxLength={300} value={note} className={`${INPUT} w-full min-w-36`}
                            onChange={(e) => setNote(e.target.value)} onBlur={leaveNote} />
                 ) : <span className="text-slate-600">{line.note ?? ''}</span>}
                 {line.countedBy && <p className="mt-1 text-xs text-slate-400">{line.countedBy}, {new Date(line.countedAt).toLocaleString()}</p>}

@@ -30,11 +30,12 @@ export function listBalances(companyId, { warehouseId, q, includeZero = false, p
     return api(`/companies/${companyId}/stock/balances?${params}`);
 }
 
-export function listMovements(companyId, { warehouseId, type, productId, page = 0, size = 25 } = {}) {
+export function listMovements(companyId, { warehouseId, type, productId, lotId, page = 0, size = 25 } = {}) {
     const params = new URLSearchParams({ page: String(page), size: String(size) });
     if (warehouseId) params.set('warehouseId', warehouseId);
     if (type) params.set('type', type);
     if (productId) params.set('productId', productId);
+    if (lotId) params.set('lotId', lotId);
     return api(`/companies/${companyId}/stock/movements?${params}`);
 }
 
@@ -43,6 +44,18 @@ export const postIssue = (companyId, body) => api(`/companies/${companyId}/stock
 export const postAdjustment = (companyId, body) => api(`/companies/${companyId}/stock/adjustments`, { method: 'POST', body });
 export const postTransfer = (companyId, body) => api(`/companies/${companyId}/stock/transfers`, { method: 'POST', body });
 export const reconcileStock = (companyId) => api(`/companies/${companyId}/stock/reconciliation`);
+
+// ---- batches and serial numbers ----
+// expiringWithin: days from today; -1 for what has expired already
+export function listLots(companyId, { warehouseId, q, expiringWithin, page = 0, size = 25 } = {}) {
+    const params = new URLSearchParams({ page: String(page), size: String(size) });
+    if (warehouseId) params.set('warehouseId', warehouseId);
+    if (q) params.set('q', q);
+    if (expiringWithin) params.set('expiringWithin', expiringWithin);
+    return api(`/companies/${companyId}/stock/lots?${params}`);
+}
+export const listLotChoices = (companyId, warehouseId, productId) => api(`/companies/${companyId}/stock/lots/choices?warehouseId=${warehouseId}&productId=${productId}`);
+export const changeLotExpiry = (companyId, id, body) => api(`/companies/${companyId}/stock/lots/${id}/expiry`, { method: 'PUT', body });
 
 // ---- what stock is worth ----
 export function listStockValues(companyId, { q, page = 0, size = 25 } = {}) {
