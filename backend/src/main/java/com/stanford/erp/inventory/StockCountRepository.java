@@ -8,6 +8,7 @@ import java.math.BigDecimal;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.time.OffsetDateTime;
 import java.util.ArrayList;
 import java.util.List;
@@ -29,10 +30,13 @@ public class StockCountRepository {
 
     record Totals(int lines, int counted, int different, int problems, BigDecimal value) {}
 
-    record Line(UUID id, String sku, int decimalPlaces, BigDecimal counted, BigDecimal expected, UUID countedById, String note,
+    record Line(UUID id, String sku, String tracking, String lotCode, int decimalPlaces, BigDecimal counted, BigDecimal expected, UUID countedById, String note,
                 long version) {}
 
-    record Difference(UUID lineId, UUID productId, BigDecimal difference, long valueEntryNo, Instant countedAt, String note) {}
+    record Difference(UUID lineId, UUID productId, UUID lotId, boolean lotExpired, BigDecimal difference, long valueEntryNo, Instant countedAt, String note) {}
+
+    /** Of a line's lot t. An untracked product has none and does not expire. */
+    private static final String EXPIRED = "coalesce(t.expires_on < inventory.local_date(l.company_id, now()), false)";
 
     /**
      * Every line with what it would do to the stock if the count were posted now. The posting itself decides again under
@@ -40,26 +44,48 @@ public class StockCountRepository {
      */
     private static final String LINES = """
             with x as (
-                select l.id, l.version, l.product_id, p.sku, p.name as product_name, u.code as uom_code, u.decimal_places,
+                select l.id, l.version, l.product_id, p.sku, p.name as product_name, p.tracking, t.code as lot_code, t.expires_on,
+                       u.code as uom_code, u.decimal_places,
                        l.counted, l.expected, l.counted - l.expected as difference, l.note, l.counted_at,
-                       usr.display_name as counted_by, coalesce(b.on_hand, 0) as on_hand,
+                       usr.display_name as counted_by, s.on_hand,
                        coalesce(e.value, round((l.counted - l.expected) * v.unit_cost, ?)) as value,
                        case when c.status not in ('COUNTING','SUBMITTED') or l.counted is null or l.counted = l.expected then null
                             when exists (select 1 from inventory.stock_value_entries later
                                            join inventory.stock_movements a on a.id = later.movement_id and a.tenant_id = later.tenant_id
                                           where later.tenant_id = l.tenant_id and later.company_id = l.company_id
                                             and later.product_id = l.product_id and later.entry_no > l.value_entry_no
-                                            and a.warehouse_id = c.warehouse_id and a.movement_type = 'ADJUSTMENT') then 'RECOUNT'
-                            when coalesce(b.on_hand, 0) + l.counted - l.expected < 0 then 'SHORT'
-                            when coalesce(b.on_hand, 0) + l.counted - l.expected < coalesce(b.reserved, 0) then 'RESERVED'
+                                            and a.warehouse_id = c.warehouse_id and a.movement_type = 'ADJUSTMENT'
+                                            and (l.lot_id is null or exists (
+                                                  select 1 from inventory.stock_movement_lots x
+                                                   where x.tenant_id = a.tenant_id and x.movement_id = a.id and x.lot_id = l.lot_id)))
+                                 then 'RECOUNT'
+                            when s.on_hand + l.counted - l.expected < 0 then 'SHORT'
+                            when p.tracking = 'SERIAL' and l.counted > l.expected and exists (
+                                          select 1 from inventory.stock_lot_balances e
+                                           where e.tenant_id = l.tenant_id and e.lot_id = l.lot_id) then 'IN_STOCK'
+                            -- Orders hold a quantity of the product, whatever the lot, and only what is still good counts.
+                            when l.counted < l.expected and (
+                                 select b.on_hand + sum(o.counted - o.expected) < b.reserved
+                                        or (not\s""" + EXPIRED + """
+                 and b.on_hand - inventory.expired_quantity(b.tenant_id, b.company_id, b.product_id, b.warehouse_id)
+                                                + coalesce(sum(o.counted - o.expected) filter (where ot.expires_on is null
+                                                    or ot.expires_on >= inventory.local_date(l.company_id, now())), 0) < b.reserved)
+                                   from inventory.stock_count_lines o
+                                   left join inventory.lots ot on ot.tenant_id = o.tenant_id and ot.id = o.lot_id
+                                  where o.tenant_id = l.tenant_id and o.count_id = l.count_id and o.product_id = l.product_id)
+                                 then 'RESERVED'
                             when l.counted > l.expected and v.unit_cost is null then 'COST'
                        end as problem
                 from inventory.stock_count_lines l
                 join inventory.stock_counts c on c.id = l.count_id and c.tenant_id = l.tenant_id
                 join inventory.products p on p.id = l.product_id and p.tenant_id = l.tenant_id
                 join inventory.units_of_measure u on u.id = p.base_uom_id and u.tenant_id = p.tenant_id
+                left join inventory.lots t on t.id = l.lot_id and t.tenant_id = l.tenant_id
                 left join inventory.stock_balances b on b.tenant_id = l.tenant_id and b.company_id = l.company_id
                      and b.product_id = l.product_id and b.warehouse_id = c.warehouse_id
+                left join inventory.stock_lot_balances lb on lb.tenant_id = l.tenant_id and lb.company_id = l.company_id
+                     and lb.product_id = l.product_id and lb.warehouse_id = c.warehouse_id and lb.lot_id = l.lot_id
+                cross join lateral (select coalesce(case when l.lot_id is null then b.on_hand else lb.on_hand end, 0) as on_hand) s
                 left join inventory.stock_values v on v.tenant_id = l.tenant_id and v.company_id = l.company_id
                      and v.product_id = l.product_id
                 left join inventory.stock_movements m on m.tenant_id = l.tenant_id and m.source_type = 'STOCK_COUNT'
@@ -148,12 +174,14 @@ public class StockCountRepository {
                 """, UUID.class, tenantId, companyId, number, warehouseId, categoryId, reason, key, hash, userId, userId);
     }
 
-    /** One line for each product the warehouse holds. At most limit lines are written, so a count over it can be refused. */
+    /** One line for each product the warehouse holds, or for each of its batches and serial numbers. At most limit lines are written, so a count over it can be refused. */
     int fillSheet(UUID tenantId, UUID companyId, UUID countId, UUID warehouseId, UUID categoryId, int limit) {
         return jdbc.update("""
-                insert into inventory.stock_count_lines (tenant_id, company_id, count_id, product_id)
-                select b.tenant_id, b.company_id, ?, b.product_id from inventory.stock_balances b
+                insert into inventory.stock_count_lines (tenant_id, company_id, count_id, product_id, lot_id)
+                select b.tenant_id, b.company_id, ?, b.product_id, lb.lot_id from inventory.stock_balances b
                   join inventory.products p on p.id = b.product_id and p.tenant_id = b.tenant_id
+                  left join inventory.stock_lot_balances lb on lb.tenant_id = b.tenant_id and lb.company_id = b.company_id
+                       and lb.product_id = b.product_id and lb.warehouse_id = b.warehouse_id
                  where b.tenant_id = ? and b.company_id = ? and b.warehouse_id = ? and b.on_hand > 0
                    and (?::uuid is null or p.category_id = ?::uuid)
                  limit ?
@@ -247,10 +275,10 @@ public class StockCountRepository {
         List<Object> args = new ArrayList<>(List.of(currencyDecimals, tenantId, countId));
         if (q != null && !q.isBlank()) {
             String like = "%" + StockRepository.escapeLike(q.trim()) + "%";
-            sql.append(" and (sku ilike ? escape '\\' or product_name ilike ? escape '\\')");
-            args.addAll(List.of(like, like));
+            sql.append(" and (sku ilike ? escape '\\' or product_name ilike ? escape '\\' or lot_code ilike ? escape '\\')");
+            args.addAll(List.of(like, like, like));
         }
-        sql.append(" order by sku limit ? offset ?");
+        sql.append(" order by sku, expires_on nulls last, lot_code limit ? offset ?");
         args.addAll(List.of(limit, offset));
         return jdbc.query(sql.toString(), (rs, i) -> line(rs, currency), args.toArray());
     }
@@ -265,7 +293,8 @@ public class StockCountRepository {
         boolean counted = rs.getBigDecimal("counted") != null;
         BigDecimal value = rs.getBigDecimal("value");
         return new LineView(rs.getObject("id", UUID.class), rs.getObject("product_id", UUID.class), rs.getString("sku"),
-                rs.getString("product_name"), rs.getString("uom_code"), decimals, quantity(rs, "counted", decimals),
+                rs.getString("product_name"), rs.getString("tracking"), rs.getString("lot_code"),
+                rs.getObject("expires_on", LocalDate.class), rs.getString("uom_code"), decimals, quantity(rs, "counted", decimals),
                 quantity(rs, "expected", decimals), quantity(rs, "difference", decimals),
                 counted ? quantity(rs, "on_hand", decimals) : null,
                 currency == null || value == null ? null : Decimals.money(value, currency), rs.getString("problem"),
@@ -277,28 +306,31 @@ public class StockCountRepository {
         return value == null ? null : Decimals.atLeast(value, decimals);
     }
 
-    /** @return the new line, or nothing when the product is already on the sheet */
-    Optional<UUID> addLine(UUID tenantId, UUID companyId, UUID countId, UUID productId) {
+    /** @return the new line, or nothing when the product, or that lot of it, is already on the sheet */
+    Optional<UUID> addLine(UUID tenantId, UUID companyId, UUID countId, UUID productId, UUID lotId) {
         return jdbc.queryForList("""
-                insert into inventory.stock_count_lines (tenant_id, company_id, count_id, product_id) values (?, ?, ?, ?)
-                on conflict (tenant_id, count_id, product_id) do nothing returning id
-                """, UUID.class, tenantId, companyId, countId, productId).stream().findFirst();
+                insert into inventory.stock_count_lines (tenant_id, company_id, count_id, product_id, lot_id) values (?, ?, ?, ?, ?)
+                on conflict (tenant_id, count_id, product_id, lot_id) do nothing returning id
+                """, UUID.class, tenantId, companyId, countId, productId, lotId).stream().findFirst();
     }
 
-    UUID lineOf(UUID tenantId, UUID countId, UUID productId) {
-        return jdbc.queryForObject("select id from inventory.stock_count_lines where tenant_id = ? and count_id = ? and product_id = ?",
-                UUID.class, tenantId, countId, productId);
+    UUID lineOf(UUID tenantId, UUID countId, UUID productId, UUID lotId) {
+        return jdbc.queryForObject("""
+                select id from inventory.stock_count_lines
+                where tenant_id = ? and count_id = ? and product_id = ? and lot_id is not distinct from ?::uuid
+                """, UUID.class, tenantId, countId, productId, lotId);
     }
 
     Optional<Line> lockLine(UUID tenantId, UUID countId, UUID lineId) {
         return jdbc.query("""
-                select l.id, p.sku, u.decimal_places, l.counted, l.expected, l.counted_by, l.note, l.version
+                select l.id, p.sku, p.tracking, t.code, u.decimal_places, l.counted, l.expected, l.counted_by, l.note, l.version
                 from inventory.stock_count_lines l
                 join inventory.products p on p.id = l.product_id and p.tenant_id = l.tenant_id
                 join inventory.units_of_measure u on u.id = p.base_uom_id and u.tenant_id = p.tenant_id
+                left join inventory.lots t on t.id = l.lot_id and t.tenant_id = l.tenant_id
                 where l.tenant_id = ? and l.count_id = ? and l.id = ? for update of l
-                """, (rs, i) -> new Line(rs.getObject(1, UUID.class), rs.getString(2), rs.getInt(3), rs.getBigDecimal(4),
-                rs.getBigDecimal(5), rs.getObject(6, UUID.class), rs.getString(7), rs.getLong(8)),
+                """, (rs, i) -> new Line(rs.getObject(1, UUID.class), rs.getString(2), rs.getString(3), rs.getString(4),
+                rs.getInt(5), rs.getBigDecimal(6), rs.getBigDecimal(7), rs.getObject(8, UUID.class), rs.getString(9), rs.getLong(10)),
                 tenantId, countId, lineId).stream().findFirst();
     }
 
@@ -307,14 +339,20 @@ public class StockCountRepository {
         jdbc.update("""
                 update inventory.stock_count_lines l
                    set counted = ?, note = ?, counted_by = ?, counted_at = now(), version = version + 1,
-                       expected = coalesce((select b.on_hand from inventory.stock_balances b
+                       expected = coalesce(case when l.lot_id is null then
+                                           (select b.on_hand from inventory.stock_balances b
                                              where b.tenant_id = l.tenant_id and b.company_id = l.company_id
-                                               and b.product_id = l.product_id and b.warehouse_id = ?), 0),
+                                               and b.product_id = l.product_id and b.warehouse_id = ?)
+                                         else
+                                           (select b.on_hand from inventory.stock_lot_balances b
+                                             where b.tenant_id = l.tenant_id and b.company_id = l.company_id
+                                               and b.product_id = l.product_id and b.warehouse_id = ? and b.lot_id = l.lot_id)
+                                         end, 0),
                        value_entry_no = coalesce((select v.last_entry_no from inventory.stock_values v
                                                    where v.tenant_id = l.tenant_id and v.company_id = l.company_id
                                                      and v.product_id = l.product_id), 0)
                  where l.tenant_id = ? and l.id = ?
-                """, counted, note, userId, warehouseId, tenantId, lineId);
+                """, counted, note, userId, warehouseId, warehouseId, tenantId, lineId);
     }
 
     void setNote(UUID tenantId, UUID lineId, String note) {
@@ -332,11 +370,14 @@ public class StockCountRepository {
     }
 
     List<Difference> differences(UUID tenantId, UUID countId) {
-        return jdbc.query("""
-                select id, product_id, counted - expected, value_entry_no, counted_at, note from inventory.stock_count_lines
-                where tenant_id = ? and count_id = ? and counted <> expected
-                """, (rs, i) -> new Difference(rs.getObject(1, UUID.class), rs.getObject(2, UUID.class), rs.getBigDecimal(3),
-                rs.getLong(4), instant(rs, "counted_at"), rs.getString(6)), tenantId, countId);
+        return jdbc.query("select l.id, l.product_id, l.lot_id, " + EXPIRED + """
+                 as expired, l.counted - l.expected as difference, l.value_entry_no, l.counted_at, l.note
+                from inventory.stock_count_lines l
+                left join inventory.lots t on t.id = l.lot_id and t.tenant_id = l.tenant_id
+                where l.tenant_id = ? and l.count_id = ? and l.counted <> l.expected
+                """, (rs, i) -> new Difference(rs.getObject("id", UUID.class), rs.getObject("product_id", UUID.class),
+                rs.getObject("lot_id", UUID.class), rs.getBoolean("expired"), rs.getBigDecimal("difference"),
+                rs.getLong("value_entry_no"), instant(rs, "counted_at"), rs.getString("note")), tenantId, countId);
     }
 
     private static Instant instant(ResultSet rs, String column) throws SQLException {

@@ -4,6 +4,9 @@ import static com.stanford.erp.platform.document.RequestFingerprint.number;
 import static com.stanford.erp.platform.document.RequestFingerprint.text;
 
 import com.stanford.erp.identity.PermissionService;
+import com.stanford.erp.inventory.LotDtos.LotQuantity;
+import com.stanford.erp.inventory.LotDtos.LotRequest;
+import com.stanford.erp.inventory.LotService;
 import com.stanford.erp.inventory.StockService;
 import com.stanford.erp.inventory.StockService.DocumentLine;
 import com.stanford.erp.inventory.StockService.DocumentSource;
@@ -21,6 +24,7 @@ import com.stanford.erp.procurement.GoodsReturnDtos.ReturnView;
 import com.stanford.erp.procurement.GoodsReturnRepository.Existing;
 import com.stanford.erp.procurement.GoodsReturnRepository.Receipt;
 import com.stanford.erp.procurement.GoodsReturnRepository.ReceiptLine;
+import com.stanford.erp.procurement.GoodsReturnRepository.ReceiptLot;
 import com.stanford.erp.procurement.PurchaseOrderRepository.Header;
 import com.stanford.erp.procurement.PurchaseOrderService.Posted;
 import java.math.BigDecimal;
@@ -105,6 +109,7 @@ public class GoodsReturnService {
 
         Map<UUID, ReceiptLine> lines = repo.receiptLines(tenant, receiptId).stream()
                 .collect(Collectors.toMap(ReceiptLine::id, Function.identity()));
+        List<ReceiptLot> received = repo.receiptLots(tenant, orderId);
         List<DocumentLine> movements = new ArrayList<>();
         for (ReturnLineRequest requested : r.lines()) {
             ReceiptLine line = lines.remove(requested.receiptLineId());   // removed, so naming a line twice is refused
@@ -115,11 +120,12 @@ public class GoodsReturnService {
             if (line.returned().add(quantity).compareTo(line.quantity()) > 0) {
                 throw conflict("over_return");
             }
+            checkLots(received, line.id(), requested.lots());
             UUID lineId = repo.insertLine(tenant, companyId, returnId, receiptId, line, quantity);
             if (reopens) {
                 orders.addReceived(tenant, line.orderLineId(), quantity.negate());
             }
-            movements.add(new DocumentLine(lineId, line.productId(), quantity, line.unitCost()));
+            movements.add(new DocumentLine(lineId, line.productId(), quantity, line.unitCost(), requested.lots()));
         }
         if (correction) {
             stock.correctForDocument(companyId, warehouseId, new DocumentSource("RECEIPT_CORRECTION", returnId, number),
@@ -137,8 +143,22 @@ public class GoodsReturnService {
                 AuditService.summary(null, AuditService.details("number", number, "order", order.number(),
                         "receipt", receipt.number(), "warehouse", view.warehouseCode(), "reopensOrder", reopens,
                         "reason", view.reason(), "lines", view.lines().stream()
-                                .map(l -> AuditService.details("sku", l.sku(), "quantity", l.quantity())).toList())));
+                                .map(l -> AuditService.details("sku", l.sku(), "quantity", l.quantity(), "lots",
+                                        l.lots().isEmpty() ? null : l.lots().stream().map(LotQuantity::code).toList())).toList())));
         return new Posted<>(view, false);
+    }
+
+    /** Only what this receipt line brought in can go back, batch by batch. The rest is for the stock ledger to check. */
+    private static void checkLots(List<ReceiptLot> received, UUID receiptLineId, List<LotRequest> requested) {
+        for (LotRequest lot : requested == null ? List.<LotRequest>of() : requested) {
+            String code = LotService.code(lot.code());
+            ReceiptLot from = received.stream().filter(x -> x.receiptLineId().equals(receiptLineId) && x.code().equals(code))
+                    .findFirst().orElseThrow(() -> bad("lot_not_in_receipt"));
+            BigDecimal quantity = lot.quantity() == null ? BigDecimal.ONE : lot.quantity();
+            if (from.returned().add(quantity).compareTo(from.received()) > 0) {
+                throw conflict("over_return");
+            }
+        }
     }
 
     private ReturnView find(UUID tenant, UUID orderId, UUID returnId) {
@@ -150,6 +170,9 @@ public class GoodsReturnService {
                 r.replacementExpected(), text(r.returnedAt()), text(r.reason()), text(r.supplierReference())));
         for (ReturnLineRequest l : r.lines()) {
             parts.add(List.of(l.receiptLineId(), number(l.quantity())));
+            if (l.lots() != null && !l.lots().isEmpty()) {
+                parts.add(LotService.fingerprint(l.lots()));
+            }
         }
         return RequestFingerprint.of(parts);
     }

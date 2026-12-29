@@ -42,15 +42,18 @@ public class StockRepository {
             rs.getObject("transfer_id", UUID.class), rs.getString("note"),
             rs.getObject("occurred_at", OffsetDateTime.class).toInstant(),
             rs.getObject("created_at", OffsetDateTime.class).toInstant(), rs.getString("created_by"),
-            rs.getString("source_type"), rs.getObject("source_id", UUID.class), rs.getString("source_number"));
+            rs.getString("source_type"), rs.getObject("source_id", UUID.class), rs.getString("source_number"),
+            List.of());
 
     private static final RowMapper<BalanceView> BALANCE = (rs, i) -> new BalanceView(
             rs.getObject("product_id", UUID.class), rs.getString("sku"), rs.getString("product_name"),
-            rs.getString("uom_code"), rs.getInt("decimal_places"), rs.getObject("warehouse_id", UUID.class),
+            rs.getString("tracking"), rs.getString("uom_code"), rs.getInt("decimal_places"), rs.getObject("warehouse_id", UUID.class),
             rs.getString("warehouse_code"), rs.getString("warehouse_name"),
             display(rs.getBigDecimal("on_hand"), rs.getInt("decimal_places")),
             display(rs.getBigDecimal("reserved"), rs.getInt("decimal_places")),
-            display(rs.getBigDecimal("on_hand").subtract(rs.getBigDecimal("reserved")), rs.getInt("decimal_places")));
+            display(rs.getBigDecimal("expired"), rs.getInt("decimal_places")),
+            display(rs.getBigDecimal("on_hand").subtract(rs.getBigDecimal("reserved")).subtract(rs.getBigDecimal("expired")),
+                    rs.getInt("decimal_places")));
 
     private final JdbcTemplate jdbc;
 
@@ -103,11 +106,19 @@ public class StockRepository {
 
     // ---------------- reservations ----------------
 
-    /** What is not promised to anyone. Locks the balance row until commit. Empty when there was never any stock. */
+    /**
+     * What is neither promised to anyone nor expired. Locks the balance row until commit. Empty when there was never any
+     * stock. Two statements on purpose: one that had to wait for the lock would still see the batches as they were before.
+     */
     public Optional<BigDecimal> lockAvailable(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId) {
-        return jdbc.queryForList("""
-                select on_hand - reserved from inventory.stock_balances
+        jdbc.queryForList("""
+                select 1 from inventory.stock_balances
                 where tenant_id = ? and company_id = ? and product_id = ? and warehouse_id = ? for update
+                """, Integer.class, tenantId, companyId, productId, warehouseId);
+        return jdbc.queryForList("""
+                select on_hand - reserved - inventory.expired_quantity(tenant_id, company_id, product_id, warehouse_id)
+                from inventory.stock_balances
+                where tenant_id = ? and company_id = ? and product_id = ? and warehouse_id = ?
                 """, BigDecimal.class, tenantId, companyId, productId, warehouseId).stream().findFirst();
     }
 
@@ -193,14 +204,20 @@ public class StockRepository {
                 sourceLineId, sourceNumber, note, OffsetDateTime.ofInstant(occurredAt, ZoneOffset.UTC), userId, requestId);
     }
 
-    /** Has this stock been corrected by anything else since that value entry? The caller holds the product's value lock. */
-    boolean correctedSince(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, long valueEntryNo, UUID ownMovement) {
+    /**
+     * Has this stock been corrected since that value entry by anything but this count? lotId: only corrections of that lot
+     * matter; null for an untracked product. The caller holds the product's value lock.
+     */
+    boolean correctedSince(UUID tenantId, UUID companyId, UUID productId, UUID warehouseId, UUID lotId, long valueEntryNo, UUID countId) {
         return Boolean.TRUE.equals(jdbc.queryForObject("""
                 select exists (select 1 from inventory.stock_value_entries e
                                  join inventory.stock_movements m on m.id = e.movement_id and m.tenant_id = e.tenant_id
                                 where e.tenant_id = ? and e.company_id = ? and e.product_id = ? and e.entry_no > ?
-                                  and m.warehouse_id = ? and m.movement_type = 'ADJUSTMENT' and m.id <> ?)
-                """, Boolean.class, tenantId, companyId, productId, valueEntryNo, warehouseId, ownMovement));
+                                  and m.warehouse_id = ? and m.movement_type = 'ADJUSTMENT' and m.source_id is distinct from ?
+                                  and (?::uuid is null or exists (
+                                        select 1 from inventory.stock_movement_lots x
+                                         where x.tenant_id = m.tenant_id and x.movement_id = m.id and x.lot_id = ?::uuid)))
+                """, Boolean.class, tenantId, companyId, productId, valueEntryNo, warehouseId, countId, lotId, lotId));
     }
 
     public Optional<MovementView> findMovement(UUID tenantId, UUID id) {
@@ -225,7 +242,7 @@ public class StockRepository {
     }
 
     public List<MovementView> listMovements(UUID tenantId, UUID companyId, UUID warehouseId, UUID productId,
-                                            String type, int limit, long offset) {
+                                            UUID lotId, String type, int limit, long offset) {
         StringBuilder sql = new StringBuilder(MOVEMENT_SELECT).append(" where m.tenant_id = ? and m.company_id = ?");
         List<Object> args = new ArrayList<>(List.of(tenantId, companyId));
         if (warehouseId != null) {
@@ -235,6 +252,10 @@ public class StockRepository {
         if (productId != null) {
             sql.append(" and m.product_id = ?");
             args.add(productId);
+        }
+        if (lotId != null) {
+            sql.append(" and m.id in (select movement_id from inventory.stock_movement_lots where tenant_id = m.tenant_id and lot_id = ?)");
+            args.add(lotId);
         }
         if (type != null) {
             sql.append(" and m.movement_type = ?");
@@ -255,8 +276,10 @@ public class StockRepository {
     public List<BalanceView> listBalances(UUID tenantId, UUID companyId, UUID warehouseId, UUID productId, String q,
                                           boolean includeZero, int limit, long offset) {
         StringBuilder sql = new StringBuilder("""
-                select b.product_id, p.sku, p.name as product_name, u.code as uom_code, u.decimal_places,
-                       b.warehouse_id, w.code as warehouse_code, w.name as warehouse_name, b.on_hand, b.reserved
+                select b.product_id, p.sku, p.name as product_name, p.tracking, u.code as uom_code, u.decimal_places,
+                       b.warehouse_id, w.code as warehouse_code, w.name as warehouse_name, b.on_hand, b.reserved,
+                       case when p.tracking = 'BATCH'
+                            then inventory.expired_quantity(b.tenant_id, b.company_id, b.product_id, b.warehouse_id) else 0 end as expired
                 from inventory.stock_balances b
                 join inventory.products p on p.id = b.product_id and p.tenant_id = b.tenant_id
                 join inventory.units_of_measure u on u.id = p.base_uom_id and u.tenant_id = p.tenant_id
@@ -309,7 +332,7 @@ public class StockRepository {
                 order by p.sku, w.code
                 """, (rs, i) -> new Discrepancy(
                         rs.getObject("product_id", UUID.class), rs.getString("sku"), rs.getObject("warehouse_id", UUID.class),
-                        rs.getString("warehouse_code"), plain(rs.getBigDecimal("balance")), plain(rs.getBigDecimal("ledger"))),
+                        rs.getString("warehouse_code"), null, plain(rs.getBigDecimal("balance")), plain(rs.getBigDecimal("ledger"))),
                 tenantId, companyId, tenantId, companyId, tenantId, tenantId);
     }
 }

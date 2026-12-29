@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-    ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Boxes, ChevronLeft, ChevronRight, Search, ShieldCheck, SlidersHorizontal,
+    ArrowDownToLine, ArrowLeftRight, ArrowUpFromLine, Boxes, ChevronLeft, ChevronRight, Search, ShieldCheck, SlidersHorizontal, X,
 } from 'lucide-react';
 import Badge from '@/components/Badge.jsx';
 import Button from '@/components/Button.jsx';
@@ -14,8 +14,11 @@ import { useAuth } from '@/hooks/useAuth.js';
 import { useDebounced } from '@/hooks/useDebounced.js';
 import { useToast } from '@/hooks/useToast.js';
 import {
-    listBalances, listMovements, listStockWarehouses, listUnitsOfMeasure, reconcileStock,
+    listBalances, listLots, listMovements, listStockWarehouses, listUnitsOfMeasure, reconcileStock,
 } from '@/modules/inventory/inventoryApi.js';
+import ExpiryModal from '@/modules/inventory/ExpiryModal.jsx';
+import LotList from '@/modules/inventory/LotList.jsx';
+import LotsTable from '@/modules/inventory/LotsTable.jsx';
 import MovementModal from '@/modules/inventory/MovementModal.jsx';
 import { listCompanies } from '@/modules/organization/organizationApi.js';
 import { describeError } from '@/utils/errors.js';
@@ -30,6 +33,13 @@ const TYPES = {
     TRANSFER_IN: { label: 'Transfer in', tone: 'indigo' },
 };
 
+const NOTHING = { items: [], hasMore: false };
+const EMPTY = {
+    balances: { title: 'No stock yet', description: 'Receive stock to see it here.' },
+    lots: { title: 'No batches or serial numbers', description: 'Products tracked by batch or serial number appear here while they are in stock.' },
+    movements: { title: 'No movements yet', description: 'Every receipt, issue, transfer and adjustment will appear here.' },
+};
+
 export default function StockPage() {
     const { tenantId, can } = useAuth();
     const toast = useToast();
@@ -40,11 +50,14 @@ export default function StockPage() {
     const [tab, setTab] = useState('balances');
     const [warehouseId, setWarehouseId] = useState('');
     const [type, setType] = useState('');
+    const [expiring, setExpiring] = useState('');
+    const [lot, setLot] = useState(null);             // movements of this batch or serial number only
+    const [expiryOf, setExpiryOf] = useState(null);
     const [search, setSearch] = useState('');
     const q = useDebounced(search.trim());
     const [includeZero, setIncludeZero] = useState(false);
     const [page, setPage] = useState(0);
-    const [data, setData] = useState({ items: [], hasMore: false });
+    const [loaded, setLoaded] = useState(NOTHING);
     const [reloadKey, setReloadKey] = useState(0);
     const [setupDone, setSetupDone] = useState(false);
     const [loading, setLoading] = useState(false);
@@ -87,18 +100,22 @@ export default function StockPage() {
         let cancelled = false;
         setLoading(true);
         setError(null);
-        const request = tab === 'balances'
-            ? listBalances(companyId, { warehouseId, q, includeZero, page, size: PAGE_SIZE })
-            : listMovements(companyId, { warehouseId, type, page, size: PAGE_SIZE });
-        request
-            .then((result) => !cancelled && setData(result))
+        const load = {
+            balances: () => listBalances(companyId, { warehouseId, q, includeZero, page, size: PAGE_SIZE }),
+            lots: () => listLots(companyId, { warehouseId, q, expiringWithin: expiring, page, size: PAGE_SIZE }),
+            movements: () => listMovements(companyId, { warehouseId, type, lotId: lot?.id, page, size: PAGE_SIZE }),
+        };
+        load[tab]()
+            .then((result) => !cancelled && setLoaded({ ...result, tab }))
             .catch((err) => !cancelled && setError(describeError(err)))
             .finally(() => !cancelled && setLoading(false));
         return () => {
             cancelled = true;
         };
-    }, [companyId, tab, warehouseId, type, q, includeZero, page, reloadKey]);
+    }, [companyId, tab, warehouseId, type, expiring, lot, q, includeZero, page, reloadKey]);
 
+    // Right after a change of tab, what is loaded still belongs to the previous one and looks different.
+    const data = loaded.tab === tab ? loaded : NOTHING;
     const company = companies.find((c) => c.id === companyId);
     const reset = (setter) => (e) => {
         setter(e.target.type === 'checkbox' ? e.target.checked : e.target.value);
@@ -107,6 +124,7 @@ export default function StockPage() {
 
     function saved(message) {
         setModal(null);
+        setExpiryOf(null);
         toast.success(message);
         setReloadKey((k) => k + 1);
     }
@@ -151,8 +169,8 @@ export default function StockPage() {
 
             <div className="mb-4 flex flex-wrap items-center gap-3">
                 <div className="inline-flex rounded-xl bg-slate-100 p-1" role="tablist">
-                    {[['balances', 'On hand'], ['movements', 'Movements']].map(([key, label]) => (
-                        <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setPage(0); }}
+                    {[['balances', 'On hand'], ['lots', 'Batches and serials'], ['movements', 'Movements']].map(([key, label]) => (
+                        <button key={key} type="button" role="tab" aria-selected={tab === key} onClick={() => { setTab(key); setLot(null); setPage(0); }}
                                 className={`rounded-lg px-3 py-1.5 text-sm font-medium transition ${tab === key ? 'bg-white text-slate-900 shadow-sm' : 'text-slate-500 hover:text-slate-800'}`}>
                             {label}
                         </button>
@@ -160,7 +178,7 @@ export default function StockPage() {
                 </div>
                 {companies.length > 1 && (
                     <select aria-label="Company" className={SELECT} value={companyId}
-                            onChange={(e) => { setCompanyId(e.target.value); setWarehouseId(''); setPage(0); }}>
+                            onChange={(e) => { setCompanyId(e.target.value); setWarehouseId(''); setLot(null); setPage(0); }}>
                         {companies.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select>
                 )}
@@ -168,23 +186,40 @@ export default function StockPage() {
                     <option value="">All warehouses</option>
                     {warehouses.map((w) => <option key={w.id} value={w.id}>{w.code} · {w.name}</option>)}
                 </select>
-                {tab === 'balances' ? (
+                {tab !== 'movements' ? (
                     <>
                         <label className="relative min-w-[12rem] flex-1">
                             <Search size={16} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" aria-hidden="true" />
                             <span className="sr-only">Search products</span>
-                            <input type="search" value={search} onChange={reset(setSearch)} placeholder="Search by SKU or name" className={`${SELECT} w-full pl-9`} />
+                            <input type="search" value={search} onChange={reset(setSearch)} placeholder={tab === 'lots' ? 'Batch, serial or product' : 'Search by SKU or name'} className={`${SELECT} w-full pl-9`} />
                         </label>
-                        <label className="flex items-center gap-2 text-sm text-slate-600">
-                            <input type="checkbox" className="size-4 rounded border-slate-300 accent-indigo-600" checked={includeZero} onChange={reset(setIncludeZero)} />
-                            Show zero stock
-                        </label>
+                        {tab === 'balances' ? (
+                            <label className="flex items-center gap-2 text-sm text-slate-600">
+                                <input type="checkbox" className="size-4 rounded border-slate-300 accent-indigo-600" checked={includeZero} onChange={reset(setIncludeZero)} />
+                                Show zero stock
+                            </label>
+                        ) : (
+                            <select aria-label="Expiry" className={SELECT} value={expiring} onChange={reset(setExpiring)}>
+                                <option value="">Any expiry</option>
+                                <option value="-1">Expired</option>
+                                <option value="30">Expired or within 30 days</option>
+                                <option value="90">Expired or within 90 days</option>
+                            </select>
+                        )}
                     </>
                 ) : (
-                    <select aria-label="Movement type" className={SELECT} value={type} onChange={reset(setType)}>
-                        <option value="">All movements</option>
-                        {Object.entries(TYPES).map(([value, t]) => <option key={value} value={value}>{t.label}</option>)}
-                    </select>
+                    <>
+                        <select aria-label="Movement type" className={SELECT} value={type} onChange={reset(setType)}>
+                            <option value="">All movements</option>
+                            {Object.entries(TYPES).map(([value, t]) => <option key={value} value={value}>{t.label}</option>)}
+                        </select>
+                        {lot && (
+                            <button type="button" onClick={() => { setLot(null); setPage(0); }} aria-label={`Stop showing only ${lot.code}`}
+                                    className="inline-flex items-center gap-2 rounded-lg bg-indigo-50 px-3 py-2 text-sm font-medium text-indigo-700 hover:bg-indigo-100">
+                                Only {lot.sku} {lot.code} <X size={14} aria-hidden="true" />
+                            </button>
+                        )}
+                    </>
                 )}
                 <div className="flex-1" />
                 {company && <Button variant="ghost" icon={ShieldCheck} loading={verifying} onClick={verify}>Verify ledger</Button>}
@@ -198,9 +233,8 @@ export default function StockPage() {
                                 description="Add a warehouse to the company first, then you can start receiving stock."
                                 action={company && <Link to={`/companies/${company.id}`} className="text-sm font-medium text-indigo-600 hover:text-indigo-500">Open company</Link>} />
                 )}
-                {!noWarehouses && !loading && !error && data.items.length === 0 && (
-                    <EmptyState icon={Boxes} title={tab === 'balances' ? 'No stock yet' : 'No movements yet'}
-                                description={tab === 'balances' ? 'Receive stock to see it here.' : 'Every receipt, issue, transfer and adjustment will appear here.'} />
+                {!noWarehouses && !loading && !error && loaded.tab === tab && data.items.length === 0 && (
+                    <EmptyState icon={Boxes} title={EMPTY[tab].title} description={EMPTY[tab].description} />
                 )}
 
                 {data.items.length > 0 && !loading && tab === 'balances' && (
@@ -220,12 +254,20 @@ export default function StockPage() {
                                         {b.onHand} <span className="text-xs text-slate-400">{b.uomCode}</span>
                                     </td>
                                     <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-500">{b.reserved}</td>
-                                    <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-900">{b.available}</td>
+                                    <td className="px-5 py-3.5 text-right font-mono tabular-nums text-slate-900">
+                                        {b.available}
+                                        {Number(b.expired) > 0 && <span className="block font-sans text-xs text-rose-600">{b.expired} expired</span>}
+                                    </td>
                                 </tr>
                             ))}
                             </tbody>
                         </table>
                     </div>
+                )}
+
+                {data.items.length > 0 && !loading && tab === 'lots' && (
+                    <LotsTable lots={data.items} onChangeExpiry={canAdjust ? setExpiryOf : undefined}
+                               onTrace={(l) => { setLot(l); setTab('movements'); setType(''); setWarehouseId(''); setPage(0); }} />
                 )}
 
                 {data.items.length > 0 && !loading && tab === 'movements' && (
@@ -241,7 +283,7 @@ export default function StockPage() {
                                 <tr key={m.id} className="transition hover:bg-slate-50/60">
                                     <td className="whitespace-nowrap px-5 py-3.5 text-slate-600">{new Date(m.occurredAt).toLocaleString()}</td>
                                     <td className="px-5 py-3.5"><Badge tone={TYPES[m.type]?.tone ?? 'slate'}>{TYPES[m.type]?.label ?? m.type}</Badge></td>
-                                    <td className="px-5 py-3.5"><span className="font-mono text-xs font-semibold text-slate-700">{m.sku}</span> <span className="text-slate-600">{m.productName}</span></td>
+                                    <td className="px-5 py-3.5"><span className="font-mono text-xs font-semibold text-slate-700">{m.sku}</span> <span className="text-slate-600">{m.productName}</span><LotList lots={m.lots} /></td>
                                     <td className="px-5 py-3.5 text-slate-600">{m.warehouseCode}</td>
                                     <td className={`px-5 py-3.5 text-right font-mono tabular-nums ${m.quantity.startsWith('-') ? 'text-rose-600' : 'text-emerald-600'}`}>
                                         {m.quantity.startsWith('-') ? m.quantity : `+${m.quantity}`}
@@ -264,6 +306,7 @@ export default function StockPage() {
                 </Button>
             </div>
 
+            {expiryOf && <ExpiryModal companyId={companyId} lot={expiryOf} onClose={() => setExpiryOf(null)} onSaved={saved} />}
             {modal && company && (
                 <MovementModal mode={modal} company={company} warehouses={warehouses} units={units}
                                onClose={() => setModal(null)} onSaved={saved} />

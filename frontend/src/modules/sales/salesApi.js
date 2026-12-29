@@ -30,4 +30,5 @@ export const createSalesOrder = (companyId, body) => api(orders(companyId), { me
 export const updateSalesOrder = (companyId, id, body) => api(`${orders(companyId)}/${id}`, { method: 'PUT', body });
 // action: quote | revise | confirm | reserve | cancel | close
 export const salesOrderAction = (companyId, id, action, body) => api(`${orders(companyId)}/${id}/${action}`, { method: 'POST', body });
+export const listShippableLots = (companyId, id, lineId) => api(`${orders(companyId)}/${id}/lines/${lineId}/lots`);
 export const shipOrder = (companyId, id, body) => api(`${orders(companyId)}/${id}/shipments`, { method: 'POST', body });

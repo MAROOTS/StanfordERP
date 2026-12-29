@@ -62,7 +62,7 @@ export default function ApproveCountModal({ count, submit, onClose }) {
                )}>
             <form id="approve-count" onSubmit={onSubmit} className="grid gap-4 text-sm text-slate-700">
                 <p>
-                    {count.different === 0 ? 'Everything counted matches the system. No stock will change.' : `The stock of ${count.different} product${count.different === 1 ? '' : 's'} will be corrected.`}
+                    {count.different === 0 ? 'Everything counted matches the system. No stock will change.' : `${count.different} line${count.different === 1 ? '' : 's'} of the sheet differ${count.different === 1 ? 's' : ''}. The stock will be corrected.`}
                     {count.different > 0 && count.valueDifference !== null && ` Estimated effect on its value: ${groupDigits(count.valueDifference)} ${count.currency}${needCost.length > 0 ? ', plus the goods below' : ''}.`}
                 </p>
                 {!problems && !error && <Skeleton rows={1} />}
@@ -70,12 +70,12 @@ export default function ApproveCountModal({ count, submit, onClose }) {
                     <div className="rounded-lg bg-amber-50 p-3">
                         <p className="font-medium">Send the count back first. These cannot be posted:</p>
                         <ul className="mt-2 grid gap-1.5">
-                            {blocking.map((l) => <li key={l.id}><span className="font-medium">{l.sku}</span> {COUNT_PROBLEMS[l.problem]?.help}</li>)}
+                            {blocking.map((l) => <li key={l.id}><span className="font-medium">{l.sku} {l.lotCode}</span> {COUNT_PROBLEMS[l.problem]?.help}</li>)}
                         </ul>
                     </div>
                 )}
                 {needCost.map((l) => (
-                    <TextField key={l.id} label={`Cost of ${l.sku} · ${l.productName}, in ${count.currency} per ${l.uomCode}`} required inputMode="decimal" autoComplete="off"
+                    <TextField key={l.id} label={`Cost of ${l.sku} · ${l.productName}${l.lotCode ? ` (${l.lotCode})` : ''}, in ${count.currency} per ${l.uomCode}`} required inputMode="decimal" autoComplete="off"
                                value={costs[l.id] ?? ''} onChange={(e) => setCosts((c) => ({ ...c, [l.id]: e.target.value }))}
                                hint={costProblem(l) ?? `${l.counted} found, and no cost is known yet. Before tax.`} />
                 ))}

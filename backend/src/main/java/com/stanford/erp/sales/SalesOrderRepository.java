@@ -1,5 +1,7 @@
 package com.stanford.erp.sales;
 
+import com.stanford.erp.inventory.LotDtos.LotQuantity;
+import com.stanford.erp.inventory.LotRepository;
 import com.stanford.erp.platform.document.Decimals;
 import com.stanford.erp.platform.document.ExchangeTerms;
 import com.stanford.erp.platform.document.LineAmounts;
@@ -39,7 +41,7 @@ public class SalesOrderRepository {
                   String note, String quoteNumber, LocalDate validUntil, Instant createdAt, String createdBy,
                   String confirmedBy, Instant confirmedAt, String endReason, long version) {}
 
-    record Line(UUID id, int lineNo, UUID productId, String sku, String productName, UUID baseUomId, String uomCode,
+    record Line(UUID id, int lineNo, UUID productId, String sku, String productName, String tracking, UUID baseUomId, String uomCode,
                 int decimalPlaces, String description, BigDecimal quantity, BigDecimal unitPrice, BigDecimal taxPercent,
                 BigDecimal netAmount, BigDecimal taxAmount, BigDecimal shipped, BigDecimal reserved, BigDecimal available) {
 
@@ -58,9 +60,11 @@ public class SalesOrderRepository {
     record Existing(UUID id, String requestHash) {}
 
     private final JdbcTemplate jdbc;
+    private final LotRepository lots;
 
-    public SalesOrderRepository(JdbcTemplate jdbc) {
+    public SalesOrderRepository(JdbcTemplate jdbc, LotRepository lots) {
         this.jdbc = jdbc;
+        this.lots = lots;
     }
 
     private static UUID uuid(ResultSet rs, String column) throws SQLException {
@@ -150,8 +154,10 @@ public class SalesOrderRepository {
 
     public List<Line> lines(UUID tenantId, UUID orderId) {
         return jdbc.query("""
-                select l.*, p.sku, p.name as product_name, p.base_uom_id, u.code as uom_code, u.decimal_places,
-                       coalesce(r.quantity, 0) as reserved, coalesce(b.on_hand - b.reserved, 0) as available
+                select l.*, p.sku, p.name as product_name, p.tracking, p.base_uom_id, u.code as uom_code, u.decimal_places,
+                       coalesce(r.quantity, 0) as reserved,
+                       greatest(coalesce(b.on_hand - b.reserved - case when p.tracking = 'BATCH'
+                            then inventory.expired_quantity(b.tenant_id, b.company_id, b.product_id, b.warehouse_id) else 0 end, 0), 0) as available
                 from sales.sales_order_lines l
                 join sales.sales_orders o on o.id = l.order_id and o.tenant_id = l.tenant_id
                 join inventory.products p on p.id = l.product_id and p.tenant_id = l.tenant_id
@@ -162,7 +168,7 @@ public class SalesOrderRepository {
                        and b.product_id = l.product_id and b.warehouse_id = o.warehouse_id
                 where l.tenant_id = ? and l.order_id = ? order by l.line_no
                 """, (rs, i) -> new Line(uuid(rs, "id"), rs.getInt("line_no"), uuid(rs, "product_id"), rs.getString("sku"),
-                rs.getString("product_name"), uuid(rs, "base_uom_id"), rs.getString("uom_code"), rs.getInt("decimal_places"),
+                rs.getString("product_name"), rs.getString("tracking"), uuid(rs, "base_uom_id"), rs.getString("uom_code"), rs.getInt("decimal_places"),
                 rs.getString("description"), rs.getBigDecimal("quantity"), rs.getBigDecimal("unit_price"),
                 rs.getBigDecimal("tax_percent"), rs.getBigDecimal("net_amount"), rs.getBigDecimal("tax_amount"),
                 rs.getBigDecimal("shipped_quantity"), rs.getBigDecimal("reserved"), rs.getBigDecimal("available")),
@@ -184,6 +190,8 @@ public class SalesOrderRepository {
 
     /** The shipments of an order, oldest first, each with its lines. */
     public List<ShipmentView> shipments(UUID tenantId, UUID orderId) {
+        Map<UUID, List<LotQuantity>> moved = lots.ofDocumentLines(tenantId, List.of("SHIPMENT"), jdbc.queryForList(
+                "select id from sales.shipment_lines where tenant_id = ? and order_id = ?", UUID.class, tenantId, orderId));
         Map<UUID, List<ShipmentLineView>> lines = new HashMap<>();
         jdbc.query("""
                 select s.id, s.shipment_id, s.order_line_id, p.sku, p.name, u.code as uom_code, u.decimal_places, s.quantity
@@ -195,7 +203,8 @@ public class SalesOrderRepository {
                 """, rs -> {
                     lines.computeIfAbsent(uuid(rs, "shipment_id"), k -> new ArrayList<>()).add(new ShipmentLineView(
                             uuid(rs, "id"), uuid(rs, "order_line_id"), rs.getString("sku"), rs.getString("name"),
-                            rs.getString("uom_code"), Decimals.atLeast(rs.getBigDecimal("quantity"), rs.getInt("decimal_places"))));
+                            rs.getString("uom_code"), Decimals.atLeast(rs.getBigDecimal("quantity"), rs.getInt("decimal_places")),
+                            moved.getOrDefault(uuid(rs, "id"), List.of())));
                 }, tenantId, orderId);
         return jdbc.query("""
                 select s.*, u.display_name from sales.shipments s join identity.users u on u.id = s.created_by

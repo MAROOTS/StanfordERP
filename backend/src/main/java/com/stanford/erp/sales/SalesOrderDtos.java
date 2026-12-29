@@ -1,5 +1,7 @@
 package com.stanford.erp.sales;
 
+import com.stanford.erp.inventory.LotDtos.LotQuantity;
+import com.stanford.erp.inventory.LotDtos.LotRequest;
 import jakarta.validation.Valid;
 import jakarta.validation.constraints.NotBlank;
 import jakarta.validation.constraints.NotEmpty;
@@ -78,7 +80,9 @@ public final class SalesOrderDtos {
 
     public record EndRequest(@NotNull Long version, @NotBlank @Size(max = 300) String reason) {}
 
-    public record ShipmentLineRequest(@NotNull UUID orderLineId, @NotNull BigDecimal quantity) {}
+    /** lots: which batches or serial numbers leave, for a product tracked that way. */
+    public record ShipmentLineRequest(@NotNull UUID orderLineId, @NotNull BigDecimal quantity,
+                                      @Size(max = 500) List<@NotNull @Valid LotRequest> lots) {}
 
     public record ShipmentRequest(
             Instant shippedAt,
@@ -98,14 +102,15 @@ public final class SalesOrderDtos {
 
     /**
      * reserved: held for this line and ready to ship. backordered: confirmed but not covered by stock.
-     * available: free stock in the order's warehouse, promised to nobody.
+     * available: free stock in the order's warehouse, neither promised to anybody nor expired.
      */
-    public record OrderLineView(UUID id, int lineNo, UUID productId, String sku, String productName, UUID baseUomId,
+    public record OrderLineView(UUID id, int lineNo, UUID productId, String sku, String productName, String tracking, UUID baseUomId,
                                 String uomCode, int decimalPlaces, String description, String quantity, String unitPrice,
                                 String taxPercent, String netAmount, String taxAmount, String shippedQuantity,
                                 String reservedQuantity, String backorderedQuantity, String availableQuantity) {}
 
-    public record ShipmentLineView(UUID id, UUID orderLineId, String sku, String productName, String uomCode, String quantity) {}
+    public record ShipmentLineView(UUID id, UUID orderLineId, String sku, String productName, String uomCode, String quantity,
+                                   List<LotQuantity> lots) {}
 
     public record ShipmentView(UUID id, String number, Instant shippedAt, String carrier, String trackingNumber,
                                String note, String createdBy, List<ShipmentLineView> lines) {}

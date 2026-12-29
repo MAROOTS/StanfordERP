@@ -20,7 +20,7 @@ export function listCountLines(companyId, id, { show = 'ALL', q, page = 0, size 
     if (q) params.set('q', q);
     return api(`${base(companyId)}/${id}/lines?${params}`);
 }
-export const addCountLine = (companyId, id, productId) => api(`${base(companyId)}/${id}/lines`, { method: 'POST', body: { productId } });
+export const addCountLine = (companyId, id, body) => api(`${base(companyId)}/${id}/lines`, { method: 'POST', body });
 export const recordCountLine = (companyId, id, lineId, body) => api(`${base(companyId)}/${id}/lines/${lineId}`, { method: 'PUT', body });
 // action: submit | send-back | cancel | approve
 export const countAction = (companyId, id, action, body) => api(`${base(companyId)}/${id}/${action}`, { method: 'POST', body });

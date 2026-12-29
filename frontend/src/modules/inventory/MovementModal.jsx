@@ -1,12 +1,14 @@
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import Button from '@/components/Button.jsx';
 import ErrorText from '@/components/ErrorText.jsx';
 import Modal from '@/components/Modal.jsx';
 import TextField, { SelectField } from '@/components/TextField.jsx';
-import { postAdjustment, postIssue, postReceipt, postTransfer } from '@/modules/inventory/inventoryApi.js';
+import { listLotChoices, postAdjustment, postIssue, postReceipt, postTransfer } from '@/modules/inventory/inventoryApi.js';
+import LotsField from '@/modules/inventory/LotsField.jsx';
 import ProductPicker from '@/modules/inventory/ProductPicker.jsx';
 import { describeError } from '@/utils/errors.js';
 import { newKey } from '@/utils/idempotency.js';
+import { resolveLots } from '@/utils/lots.js';
 import { checkAmount } from '@/utils/money.js';
 import { checkQuantity } from '@/utils/quantity.js';
 
@@ -25,24 +27,46 @@ export default function MovementModal({ mode, company, warehouses, units, onClos
     const [quantity, setQuantity] = useState('');
     const [unitCost, setUnitCost] = useState('');
     const [note, setNote] = useState('');
+    const [lotsEntered, setLotsEntered] = useState(undefined);
+    const [choices, setChoices] = useState(null);
     const [key] = useState(newKey);
     const [saving, setSaving] = useState(false);
     const [error, setError] = useState(null);
 
-    const decimals = units.find((u) => u.id === product?.baseUomId)?.decimalPlaces ?? 0;
+    const tracked = product && product.tracking !== 'NONE';
+    const decimals = product?.tracking === 'SERIAL' ? 0 : units.find((u) => u.id === product?.baseUomId)?.decimalPlaces ?? 0;
     const quantityProblem = product && quantity !== '' ? checkQuantity(quantity, decimals, { signed: mode === 'adjustment' }) : null;
     // Only stock coming in has a cost of its own. What goes out is valued at the average.
     const incoming = mode === 'receipt' || (mode === 'adjustment' && !quantity.trim().startsWith('-'));
     const costProblem = incoming && unitCost !== '' ? checkAmount(unitCost, { max: 999999999999, decimals: 6 }) : null;
+    // An adjustment downwards is about what is missing or broken, so nothing is suggested there.
+    const lotLine = {
+        tracking: product?.tracking, quantity: quantityProblem ? '' : quantity.trim().replace('-', ''), decimals,
+        choices: incoming ? undefined : choices, suggest: mode !== 'adjustment', value: lotsEntered,
+    };
+    const { lots, problem: lotsProblem } = resolveLots(lotLine);
     const noteMissing = mode === 'adjustment' && note.trim() === '';
-    const ready = product && quantity !== '' && !quantityProblem && !costProblem && !noteMissing && warehouseId
+    const ready = product && quantity !== '' && !quantityProblem && !costProblem && !lotsProblem && !noteMissing && warehouseId
         && (mode !== 'transfer' || (toWarehouseId && toWarehouseId !== warehouseId));
+
+    useEffect(() => {
+        setLotsEntered(undefined);
+        setChoices(null);
+        if (!tracked || incoming || !warehouseId) return undefined;
+        let cancelled = false;
+        listLotChoices(company.id, warehouseId, product.id)
+            .then((rows) => !cancelled && setChoices(rows))
+            .catch((err) => !cancelled && setError(describeError(err)));
+        return () => {
+            cancelled = true;
+        };
+    }, [company.id, warehouseId, product?.id, tracked, incoming]);
 
     async function onSubmit(event) {
         event.preventDefault();
         setSaving(true);
         setError(null);
-        const common = { productId: product.id, quantity: quantity.trim(), note: note.trim() || null, idempotencyKey: key };
+        const common = { productId: product.id, quantity: quantity.trim(), note: note.trim() || null, lots, idempotencyKey: key };
         try {
             await config.post(company.id, mode === 'transfer'
                 ? { ...common, fromWarehouseId: warehouseId, toWarehouseId }
@@ -80,6 +104,7 @@ export default function MovementModal({ mode, company, warehouses, units, onClos
                 <TextField label={`Quantity${product ? ` (${product.uomCode})` : ''}`} inputMode="decimal" autoComplete="off" value={quantity}
                            onChange={(e) => setQuantity(e.target.value)} placeholder={mode === 'adjustment' ? 'e.g. 5 or -3' : 'e.g. 12'}
                            hint={quantityProblem ?? (product ? (mode === 'adjustment' ? 'Use a minus sign to remove stock. ' : '') + (decimals === 0 ? 'Whole numbers only.' : `Up to ${decimals} decimal places.`) : 'Pick a product first.')} />
+                {tracked && <LotsField line={lotLine} name={product.sku} onChange={setLotsEntered} />}
                 {incoming && (
                     <TextField label={`Cost per unit${company.baseCurrency ? ` in ${company.baseCurrency}` : ''} (optional)`} inputMode="decimal" autoComplete="off"
                                value={unitCost} onChange={(e) => setUnitCost(e.target.value)} hint={costProblem ?? 'Before tax. Leave empty to use the average cost so far.'} />

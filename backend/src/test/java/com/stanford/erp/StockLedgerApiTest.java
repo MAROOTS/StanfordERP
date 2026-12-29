@@ -120,7 +120,7 @@ class StockLedgerApiTest extends StockTestSupport {
         call(post(stock(company1, "receipts")), admin, tenantA, arrive(service, w1, "1", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("not_stockable"));
         call(post(stock(company1, "receipts")), admin, tenantA, arrive(tracked, w1, "1", null, null))
-                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("tracking_not_supported"));
+                .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("lots_required"));
         call(post(stock(company1, "receipts")), admin, tenantA, arrive(UUID.randomUUID().toString(), w1, "1", null, null))
                 .andExpect(status().isBadRequest()).andExpect(jsonPath("$.error").value("unknown_product"));
         call(post(stock(company1, "receipts")), admin, tenantA, arrive(widget, wOther, "1", null, null))   // company 2's warehouse

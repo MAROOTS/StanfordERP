@@ -4,6 +4,7 @@ import static com.stanford.erp.platform.document.RequestFingerprint.number;
 import static com.stanford.erp.platform.document.RequestFingerprint.text;
 
 import com.stanford.erp.identity.PermissionService;
+import com.stanford.erp.inventory.LotService;
 import com.stanford.erp.inventory.StockService;
 import com.stanford.erp.inventory.StockService.DocumentLine;
 import com.stanford.erp.inventory.StockService.DocumentSource;
@@ -29,6 +30,7 @@ import com.stanford.erp.procurement.PurchaseOrderDtos.OrderSummary;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderUpdateRequest;
 import com.stanford.erp.procurement.PurchaseOrderDtos.OrderView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptLineRequest;
+import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptLotView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptRequest;
 import com.stanford.erp.procurement.PurchaseOrderDtos.ReceiptView;
 import com.stanford.erp.procurement.PurchaseOrderDtos.SettingsRequest;
@@ -322,7 +324,7 @@ public class PurchaseOrderService {
             BigDecimal unitCost = line.unitPrice().multiply(order.exchangeRate()).setScale(COST_SCALE, RoundingMode.HALF_UP);
             UUID lineId = repo.insertReceiptLine(tenant, companyId, orderId, receiptId, line.id(), quantity, unitCost);
             repo.addReceived(tenant, line.id(), quantity);
-            movements.add(new DocumentLine(lineId, line.productId(), quantity, unitCost));
+            movements.add(new DocumentLine(lineId, line.productId(), quantity, unitCost, requested.lots()));
         }
         stock.receiveForDocument(companyId, r.warehouseId(), new DocumentSource("GOODS_RECEIPT", receiptId, number),
                 receivedAt, movements);
@@ -333,7 +335,8 @@ public class PurchaseOrderService {
         audit.record("goods_receipt.posted", "goods_receipt", receiptId, companyId, AuditService.summary(null,
                 AuditService.details("number", number, "order", order.number(), "warehouse", receipt.warehouseCode(),
                         "deliveryNote", receipt.deliveryNote(), "lines", receipt.lines().stream()
-                                .map(l -> AuditService.details("sku", l.sku(), "quantity", l.quantity())).toList())));
+                                .map(l -> AuditService.details("sku", l.sku(), "quantity", l.quantity(), "lots",
+                                        l.lots().isEmpty() ? null : l.lots().stream().map(ReceiptLotView::code).toList())).toList())));
         return new Posted<>(receipt, false);
     }
 
@@ -406,6 +409,9 @@ public class PurchaseOrderService {
         parts.add(text(r.note()));
         for (ReceiptLineRequest l : r.lines()) {
             parts.add(List.of(l.orderLineId(), number(l.quantity())));
+            if (l.lots() != null && !l.lots().isEmpty()) {
+                parts.add(LotService.fingerprint(l.lots()));
+            }
         }
         return RequestFingerprint.of(parts);
     }

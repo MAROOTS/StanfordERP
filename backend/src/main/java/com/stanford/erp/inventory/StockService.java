@@ -3,6 +3,10 @@ package com.stanford.erp.inventory;
 import com.stanford.erp.identity.PermissionService;
 import com.stanford.erp.inventory.InventoryDtos.ProductView;
 import com.stanford.erp.inventory.InventoryDtos.UomView;
+import com.stanford.erp.inventory.LotDtos.LotQuantity;
+import com.stanford.erp.inventory.LotDtos.LotRequest;
+import com.stanford.erp.inventory.LotService.Entry;
+import com.stanford.erp.inventory.LotService.Way;
 import com.stanford.erp.inventory.StockDtos.BalanceView;
 import com.stanford.erp.inventory.StockDtos.Discrepancy;
 import com.stanford.erp.inventory.StockDtos.MovementRequest;
@@ -24,8 +28,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.ZoneId;
+import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
@@ -48,9 +55,9 @@ public class StockService {
 
     /**
      * unitCost is per base unit, in the company's base currency, excluding tax: what arriving goods cost, or what goods
-     * being taken back had cost.
+     * being taken back had cost. lots: which batches or serial numbers, for a product tracked that way.
      */
-    public record DocumentLine(UUID id, UUID productId, BigDecimal quantity, BigDecimal unitCost) {}
+    public record DocumentLine(UUID id, UUID productId, BigDecimal quantity, BigDecimal unitCost, List<LotRequest> lots) {}
 
     static final BigDecimal MAX_QUANTITY = new BigDecimal("999999999");
     private static final String NON_NEGATIVE = "stock_balances_non_negative";
@@ -62,15 +69,19 @@ public class StockService {
     private final StockRepository stock;
     private final InventoryRepository inventory;
     private final ValuationService valuation;
+    private final LotService lots;
+    private final LotRepository lotRows;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
-    public StockService(StockRepository stock, InventoryRepository inventory, ValuationService valuation,
-                        OrganizationService organization, PermissionService permissions, AuditService audit) {
+    public StockService(StockRepository stock, InventoryRepository inventory, ValuationService valuation, LotService lots,
+                        LotRepository lotRows, OrganizationService organization, PermissionService permissions, AuditService audit) {
         this.stock = stock;
         this.inventory = inventory;
         this.valuation = valuation;
+        this.lots = lots;
+        this.lotRows = lotRows;
         this.organization = organization;
         this.permissions = permissions;
         this.audit = audit;
@@ -101,7 +112,7 @@ public class StockService {
 
         BigDecimal requested = r.quantity();
         Optional<MovementView> replay = replay(tenant, r.idempotencyKey(), type, r.productId(), r.warehouseId(),
-                "ISSUE".equals(type) ? requested.negate() : requested, r.unitCost());
+                "ISSUE".equals(type) ? requested.negate() : requested, r.unitCost(), r.lots());
         if (replay.isPresent()) {
             return new PostResult(replay.get(), true);
         }
@@ -116,6 +127,7 @@ public class StockService {
         WarehouseRef warehouse = warehouse(companyId, r.warehouseId(), receiving);
         BigDecimal quantity = checkQuantity(requested, unit.decimalPlaces(), "ADJUSTMENT".equals(type));
         BigDecimal signed = "ISSUE".equals(type) ? quantity.negate() : quantity;
+        List<Entry> moving = lots.checked(product, unit.decimalPlaces(), quantity.abs(), r.lots());
         if (r.unitCost() != null) {
             if (signed.signum() < 0) {
                 throw bad("unit_cost_not_allowed");   // what leaves is valued at the average
@@ -123,17 +135,20 @@ public class StockService {
             ValuationService.checkedCost(r.unitCost());
         }
 
-        // Ledger first (a duplicate idempotency key fails here, before any total is touched), then value, then balance.
+        // Ledger first (a duplicate idempotency key fails here, before any total is touched), then value, then balance,
+        // then the batches or serial numbers that make it up.
         UUID id = stock.insertMovement(tenant, companyId, product.id(), warehouse.id(), type, signed, r.unitCost(), null,
                 blankToNull(r.note()), blankToNull(r.idempotencyKey()), when, ctx.userId(),
                 MDC.get(RequestIdFilter.MDC_KEY));
         valuation.post(company, product.id(), id, signed, r.unitCost());
         applyBalance(tenant, companyId, product.id(), warehouse.id(), signed);
+        lots.move(companyId, product, warehouse.id(), id, moving, signed.signum() > 0 ? Way.IN : Way.OUT, null);
 
-        MovementView view = stock.findMovement(tenant, id).orElseThrow();
+        MovementView view = movement(tenant, id);
         if ("ADJUSTMENT".equals(type)) {
             audit.record("stock.adjusted", "stock", id, companyId, AuditService.summary(null, AuditService.details(
                     "sku", product.sku(), "warehouse", warehouse.code(), "quantity", view.quantity(),
+                    "lots", view.lots().isEmpty() ? null : view.lots().stream().map(LotQuantity::code).toList(),
                     "note", view.note())));
         }
         return new PostResult(view, false);
@@ -160,6 +175,7 @@ public class StockService {
         WarehouseRef from = warehouse(companyId, r.fromWarehouseId(), false);
         WarehouseRef to = warehouse(companyId, r.toWarehouseId(), true);
         BigDecimal quantity = checkQuantity(r.quantity(), unit.decimalPlaces(), false);
+        List<Entry> moving = lots.checked(product, unit.decimalPlaces(), quantity, r.lots());
 
         UUID transferId = UUID.randomUUID();
         String note = blankToNull(r.note());
@@ -178,8 +194,11 @@ public class StockService {
                     warehouseId.equals(from.id()) ? quantity.negate() : quantity);
         }
 
-        return new TransferResult(new TransferView(transferId,
-                stock.findMovement(tenant, outId).orElseThrow(), stock.findMovement(tenant, inId).orElseThrow()), false);
+        // Out before in: a serial number is never in two places.
+        lots.move(companyId, product, from.id(), outId, moving, Way.OUT, null);
+        lots.move(companyId, product, to.id(), inId, moving, Way.IN, null);
+
+        return new TransferResult(new TransferView(transferId, movement(tenant, outId), movement(tenant, inId)), false);
     }
 
     // ================= posting for other modules =================
@@ -200,7 +219,8 @@ public class StockService {
         UUID tenant = ContextHolder.requireTenant().tenantId();
         ProductView product = stockableProduct(tenant, companyId, productId, requireActive);
         UomView unit = inventory.findUnit(tenant, product.baseUomId()).orElseThrow();
-        return checkQuantity(quantity, unit.decimalPlaces(), false);
+        return checkQuantity(quantity, "SERIAL".equals(product.tracking()) ? 0 : unit.decimalPlaces(), false)
+                .setScale(unit.decimalPlaces(), RoundingMode.UNNECESSARY);
     }
 
     /**
@@ -239,42 +259,56 @@ public class StockService {
                 .sorted(Comparator.comparing((DocumentLine l) -> l.productId().toString())).toList();
         for (DocumentLine line : ordered) {
             BigDecimal signed = receiving ? line.quantity() : line.quantity().negate();
+            ProductView product = product(ctx.tenantId(), companyId, line.productId());
+            List<Entry> moving = checkedLots(product, line.quantity(), line.lots());
             UUID id = stock.insertDocumentMovement(ctx.tenantId(), companyId, line.productId(), warehouse.id(), type, signed,
                     line.unitCost(), source.type(), source.id(), line.id(), source.number(), null, when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
             valuation.post(company, line.productId(), id, signed, line.unitCost());
             applyBalance(ctx.tenantId(), companyId, line.productId(), warehouse.id(), signed);
+            lots.move(companyId, product, warehouse.id(), id, moving, receiving ? Way.IN : Way.OUT, null);
         }
     }
 
     // ================= posting a stock count =================
 
+    private List<Entry> checkedLots(ProductView product, BigDecimal quantity, List<LotRequest> requested) {
+        return lots.checked(product, inventory.findUnit(ContextHolder.requireTenant().tenantId(), product.baseUomId())
+                .orElseThrow().decimalPlaces(), quantity, requested);
+    }
+
     /**
-     * What one counted line found. difference is never zero; valueEntryNo is the product's last value entry when it was
+     * What one counted line found. lotId is null for an untracked product. difference is never zero; valueEntryNo is the product's last value entry when it was
      * counted. unitCost is only for found goods whose cost nobody knows.
      */
-    record CountedDifference(UUID lineId, UUID productId, BigDecimal difference, BigDecimal unitCost, long valueEntryNo,
-                             Instant countedAt, String note) {}
+    record CountedDifference(UUID lineId, UUID productId, UUID lotId, boolean lotExpired, BigDecimal difference,
+                             BigDecimal unitCost, long valueEntryNo, Instant countedAt, String note) {}
 
     /**
      * Posts differences, not totals, so whatever was sold or received since the count stays right. A correction made
      * since then is another matter: it may have fixed the same mistake, so that line has to be counted again.
+     * What was found goes in before what is missing goes out: a batch booked under the wrong number is no shortage.
      */
     @Transactional(propagation = Propagation.MANDATORY)
     void postCount(CompanyRef company, UUID warehouseId, DocumentSource count, List<CountedDifference> lines) {
         RequestContext ctx = ContextHolder.requireTenant();
         UUID tenant = ctx.tenantId();
         List<CountedDifference> ordered = lines.stream()
-                .sorted(Comparator.comparing((CountedDifference l) -> l.productId().toString())).toList();
+                .sorted(Comparator.comparing((CountedDifference l) -> l.productId().toString())
+                        .thenComparing(l -> l.difference().signum() < 0)).toList();
         for (CountedDifference line : ordered) {
             UUID id = stock.insertDocumentMovement(tenant, company.id(), line.productId(), warehouseId, "ADJUSTMENT", line.difference(),
                     line.unitCost(), count.type(), count.id(), line.lineId(), count.number(), line.note(), line.countedAt(),
                     ctx.userId(), MDC.get(RequestIdFilter.MDC_KEY));
             valuation.post(company, line.productId(), id, line.difference(), line.unitCost());
-            if (stock.correctedSince(tenant, company.id(), line.productId(), warehouseId, line.valueEntryNo(), id)) {
+            if (stock.correctedSince(tenant, company.id(), line.productId(), warehouseId, line.lotId(), line.valueEntryNo(), count.id())) {
                 throw new BusinessRuleException(HttpStatus.CONFLICT, "count_outdated");
             }
             applyBalance(tenant, company.id(), line.productId(), warehouseId, line.difference());
+            if (line.lotId() != null) {
+                lots.moveCounted(company.id(), product(tenant, company.id(), line.productId()), warehouseId, id, line.lotId(),
+                        line.lotExpired(), line.difference());
+            }
         }
     }
 
@@ -287,7 +321,7 @@ public class StockService {
     public record Reservation(UUID lineId, UUID productId, UUID warehouseId, BigDecimal quantity) {}
 
     /** id is the shipment's own line; reservedLineId is the line that holds the stock. */
-    public record ReservedShipmentLine(UUID id, UUID reservedLineId, UUID productId, BigDecimal quantity) {}
+    public record ReservedShipmentLine(UUID id, UUID reservedLineId, UUID productId, BigDecimal quantity, List<LotRequest> lots) {}
 
     /**
      * Holds as much of each line as is free, which may be less than asked or nothing. Free stock is read under a row
@@ -319,7 +353,10 @@ public class StockService {
         }
     }
 
-    /** Issues stock out of what a document holds. The caller has checked that each line holds enough. */
+    /**
+     * Issues stock out of what a document holds. The caller has checked that each line holds enough. What is held is a
+     * quantity: which batches or serial numbers leave is decided here, but never one that had expired on the day it left.
+     */
     @Transactional(propagation = Propagation.MANDATORY)
     public void shipReserved(UUID companyId, UUID warehouseId, DocumentSource shipment, String reservedFor,
                              Instant occurredAt, List<ReservedShipmentLine> lines) {
@@ -330,12 +367,15 @@ public class StockService {
         List<ReservedShipmentLine> ordered = lines.stream()
                 .sorted(Comparator.comparing((ReservedShipmentLine l) -> l.productId().toString())).toList();
         for (ReservedShipmentLine line : ordered) {
+            ProductView product = product(tenant, companyId, line.productId());
+            List<Entry> moving = checkedLots(product, line.quantity(), line.lots());
             UUID id = stock.insertDocumentMovement(tenant, companyId, line.productId(), warehouseId, "ISSUE", line.quantity().negate(),
                     null, shipment.type(), shipment.id(), line.id(), shipment.number(), null, when, ctx.userId(),
                     MDC.get(RequestIdFilter.MDC_KEY));
             valuation.post(company, line.productId(), id, line.quantity().negate(), null);
             stock.decreaseReserved(tenant, companyId, line.productId(), warehouseId, line.quantity());
             stock.reduceReservation(tenant, reservedFor, line.reservedLineId(), line.quantity());
+            lots.move(companyId, product, warehouseId, id, moving, Way.SHIP, when.atZone(ZoneId.of(company.timezone())).toLocalDate());
         }
     }
 
@@ -361,7 +401,7 @@ public class StockService {
     // ================= idempotent replays =================
 
     private Optional<MovementView> replay(UUID tenant, String key, String type, UUID productId, UUID warehouseId,
-                                          BigDecimal delta, BigDecimal unitCost) {
+                                          BigDecimal delta, BigDecimal unitCost, List<LotRequest> requested) {
         if (key == null || key.isBlank()) {
             return Optional.empty();
         }
@@ -372,11 +412,12 @@ public class StockService {
         MovementView m = existing.get();
         boolean same = m.type().equals(type) && m.productId().equals(productId)
                 && m.warehouseId().equals(warehouseId) && new BigDecimal(m.quantity()).compareTo(delta) == 0
-                && sameCost(stock.givenUnitCost(tenant, m.id()).orElse(null), unitCost);
+                && sameCost(stock.givenUnitCost(tenant, m.id()).orElse(null), unitCost)
+                && lots.same(tenant, m.id(), requested);
         if (!same) {
             throw new BusinessRuleException(HttpStatus.CONFLICT, "idempotency_conflict");
         }
-        return existing;
+        return Optional.of(withLots(tenant, List.of(m)).getFirst());
     }
 
     private static boolean sameCost(BigDecimal a, BigDecimal b) {
@@ -397,11 +438,13 @@ public class StockService {
                 .filter(m -> "TRANSFER_IN".equals(m.type())).findFirst().orElse(null);
         boolean same = in != null && "TRANSFER_OUT".equals(out.type()) && out.productId().equals(r.productId())
                 && out.warehouseId().equals(r.fromWarehouseId()) && in.warehouseId().equals(r.toWarehouseId())
-                && new BigDecimal(in.quantity()).compareTo(r.quantity()) == 0;
+                && new BigDecimal(in.quantity()).compareTo(r.quantity()) == 0
+                && lots.same(tenant, out.id(), r.lots());
         if (!same) {
             throw new BusinessRuleException(HttpStatus.CONFLICT, "idempotency_conflict");
         }
-        return Optional.of(new TransferView(out.transferId(), out, in));
+        List<MovementView> legs = withLots(tenant, List.of(out, in));
+        return Optional.of(new TransferView(out.transferId(), legs.getFirst(), legs.getLast()));
     }
 
     // ================= reads =================
@@ -427,8 +470,18 @@ public class StockService {
         return paged(rows, safePage, safeSize);
     }
 
+    private MovementView movement(UUID tenant, UUID id) {
+        return withLots(tenant, List.of(stock.findMovement(tenant, id).orElseThrow())).getFirst();
+    }
+
+    private List<MovementView> withLots(UUID tenant, List<MovementView> movements) {
+        Map<UUID, List<LotQuantity>> moved = lotRows.ofMovements(tenant, movements.stream().map(MovementView::id).toList());
+        return movements.stream().map(m -> m.with(moved.getOrDefault(m.id(), List.of()))).toList();
+    }
+
+    /** With lotId: where a batch or serial number came from and where it went, for example to recall it. */
     @Transactional(readOnly = true)
-    public Paged<MovementView> movements(UUID companyId, UUID warehouseId, UUID productId, String type,
+    public Paged<MovementView> movements(UUID companyId, UUID warehouseId, UUID productId, UUID lotId, String type,
                                          int page, int size) {
         RequestContext ctx = ContextHolder.requireTenant();
         permissions.require(InventoryPermissions.STOCK_READ);
@@ -439,30 +492,32 @@ public class StockService {
         }
         int safeSize = clampSize(size);
         int safePage = clampPage(page);
-        List<MovementView> rows = stock.listMovements(ctx.tenantId(), companyId, warehouseId, productId, filter,
+        List<MovementView> rows = stock.listMovements(ctx.tenantId(), companyId, warehouseId, productId, lotId, filter,
                 safeSize + 1, (long) safePage * safeSize);
-        return paged(rows, safePage, safeSize);
+        return paged(withLots(ctx.tenantId(), rows), safePage, safeSize);
     }
 
-    /** Proves the snapshot equals the ledger. Anything reported here is a bug or tampering: investigate. */
+    /** Proves the snapshot equals the ledger, in total and for every batch and serial number. Anything reported here is a bug or tampering: investigate. */
     @Transactional(readOnly = true)
     public Reconciliation reconcile(UUID companyId) {
         RequestContext ctx = ContextHolder.requireTenant();
         permissions.require(InventoryPermissions.STOCK_READ);
         organization.requireCompany(companyId);
-        List<Discrepancy> found = stock.reconcile(ctx.tenantId(), companyId);
+        List<Discrepancy> found = new ArrayList<>(stock.reconcile(ctx.tenantId(), companyId));
+        found.addAll(lotRows.reconcile(ctx.tenantId(), companyId));
         return new Reconciliation(found.isEmpty(), found);
     }
 
     // ================= rules =================
 
+    private ProductView product(UUID tenant, UUID companyId, UUID productId) {
+        return inventory.findProduct(tenant, companyId, productId).orElseThrow(() -> bad("unknown_product"));
+    }
+
     ProductView stockableProduct(UUID tenant, UUID companyId, UUID productId, boolean requireActive) {
         ProductView p = inventory.findProduct(tenant, companyId, productId).orElseThrow(() -> bad("unknown_product"));
         if (!"GOODS".equals(p.kind())) {
             throw bad("not_stockable");
-        }
-        if (!"NONE".equals(p.tracking())) {
-            throw bad("tracking_not_supported");   // batch/serial tracking arrives in a later step
         }
         if (requireActive && !"ACTIVE".equals(p.status())) {
             throw bad("product_archived");         // archived products may still send stock out, never take more in

@@ -3,6 +3,7 @@ package com.stanford.erp.inventory;
 import static com.stanford.erp.platform.document.RequestFingerprint.text;
 
 import com.stanford.erp.identity.PermissionService;
+import com.stanford.erp.inventory.InventoryDtos.ProductView;
 import com.stanford.erp.inventory.StockCountDtos.AddLineRequest;
 import com.stanford.erp.inventory.StockCountDtos.ApproveRequest;
 import com.stanford.erp.inventory.StockCountDtos.CountSummary;
@@ -66,16 +67,18 @@ public class StockCountService {
 
     private final StockCountRepository repo;
     private final StockService stock;
+    private final LotService lots;
     private final InventoryRepository inventory;
     private final DocumentNumbers numbers;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
-    public StockCountService(StockCountRepository repo, StockService stock, InventoryRepository inventory, DocumentNumbers numbers,
-                             OrganizationService organization, PermissionService permissions, AuditService audit) {
+    public StockCountService(StockCountRepository repo, StockService stock, LotService lots, InventoryRepository inventory,
+                             DocumentNumbers numbers, OrganizationService organization, PermissionService permissions, AuditService audit) {
         this.repo = repo;
         this.stock = stock;
+        this.lots = lots;
         this.inventory = inventory;
         this.numbers = numbers;
         this.organization = organization;
@@ -203,9 +206,10 @@ public class StockCountService {
         permissions.require(InventoryPermissions.COUNT_RECORD);
         CompanyRef company = organization.companyRef(companyId);
         lockWhileCounting(ctx, companyId, id);
-        stock.stockableProduct(tenant, companyId, r.productId(), false);
-        Optional<UUID> added = repo.addLine(tenant, companyId, id, r.productId());
-        UUID lineId = added.orElseGet(() -> repo.lineOf(tenant, id, r.productId()));
+        ProductView product = stock.stockableProduct(tenant, companyId, r.productId(), false);
+        UUID lotId = lots.found(companyId, product, blankToNull(r.lotCode()), r.expiresOn());
+        Optional<UUID> added = repo.addLine(tenant, companyId, id, r.productId(), lotId);
+        UUID lineId = added.orElseGet(() -> repo.lineOf(tenant, id, r.productId(), lotId));
         return new Result<>(lineView(tenant, company, id, lineId), added.isPresent());
     }
 
@@ -218,7 +222,7 @@ public class StockCountService {
         CompanyRef company = organization.companyRef(companyId);
         Header count = lockWhileCounting(ctx, companyId, id);
         Line before = repo.lockLine(tenant, id, lineId).orElseThrow(StockCountService::notFound);
-        BigDecimal counted = r.counted() == null ? null : checked(r.counted(), before.decimalPlaces());
+        BigDecimal counted = r.counted() == null ? null : checked(r.counted(), before);
         String note = blankToNull(r.note());
 
         if (before.version() != r.version()) {
@@ -243,7 +247,7 @@ public class StockCountService {
             audit.record("stock_count.recounted", "stock_count", id, companyId, AuditService.summary(
                     AuditService.details("counted", Decimals.atLeast(before.counted(), before.decimalPlaces()),
                             "expected", Decimals.atLeast(before.expected(), before.decimalPlaces())),
-                    AuditService.details("number", count.number(), "sku", before.sku(), "counted", after.counted(),
+                    AuditService.details("number", count.number(), "sku", before.sku(), "lot", before.lotCode(), "counted", after.counted(),
                             "expected", after.expected())));
         }
         return after;
@@ -329,8 +333,8 @@ public class StockCountService {
             if (cost != null && d.difference().signum() < 0) {
                 throw bad("unit_cost_not_allowed");
             }
-            differences.add(new CountedDifference(d.lineId(), d.productId(), d.difference(), cost, d.valueEntryNo(), d.countedAt(),
-                    d.note() == null ? count.reason() : d.note()));
+            differences.add(new CountedDifference(d.lineId(), d.productId(), d.lotId(), d.lotExpired(), d.difference(), cost,
+                    d.valueEntryNo(), d.countedAt(), d.note() == null ? count.reason() : d.note()));
         }
         if (!costs.isEmpty()) {
             throw bad("unknown_count_line");
@@ -385,11 +389,14 @@ public class StockCountService {
                 || (held.contains(InventoryPermissions.COUNT_RECORD) && ctx.userId().equals(count.submittedById()));
     }
 
-    private static BigDecimal checked(BigDecimal counted, int decimals) {
+    private static BigDecimal checked(BigDecimal counted, Line line) {
         if (counted.signum() < 0 || counted.compareTo(StockService.MAX_QUANTITY) > 0) {
             throw bad("invalid_count");
         }
-        if (counted.stripTrailingZeros().scale() > decimals) {
+        if ("SERIAL".equals(line.tracking()) && counted.signum() != 0 && counted.compareTo(BigDecimal.ONE) != 0) {
+            throw bad("invalid_serial_count");   // it is there, or it is not
+        }
+        if (counted.stripTrailingZeros().scale() > line.decimalPlaces()) {
             throw bad("too_many_decimals");
         }
         return counted;

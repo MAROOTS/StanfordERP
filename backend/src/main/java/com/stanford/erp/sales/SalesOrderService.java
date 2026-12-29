@@ -5,6 +5,9 @@ import static com.stanford.erp.platform.document.RequestFingerprint.number;
 import static com.stanford.erp.platform.document.RequestFingerprint.text;
 
 import com.stanford.erp.identity.PermissionService;
+import com.stanford.erp.inventory.LotDtos.LotChoice;
+import com.stanford.erp.inventory.LotDtos.LotQuantity;
+import com.stanford.erp.inventory.LotService;
 import com.stanford.erp.inventory.StockService;
 import com.stanford.erp.inventory.StockService.DocumentSource;
 import com.stanford.erp.inventory.StockService.ReservationRequest;
@@ -73,17 +76,19 @@ public class SalesOrderService {
     private final CustomerRepository customers;
     private final DocumentNumbers numbers;
     private final StockService stock;
+    private final LotService lots;
     private final OrganizationService organization;
     private final PermissionService permissions;
     private final AuditService audit;
 
     public SalesOrderService(SalesOrderRepository repo, CustomerRepository customers, DocumentNumbers numbers,
-                             StockService stock, OrganizationService organization, PermissionService permissions,
-                             AuditService audit) {
+                             StockService stock, LotService lots, OrganizationService organization,
+                             PermissionService permissions, AuditService audit) {
         this.repo = repo;
         this.customers = customers;
         this.numbers = numbers;
         this.stock = stock;
+        this.lots = lots;
         this.organization = organization;
         this.permissions = permissions;
         this.audit = audit;
@@ -303,6 +308,17 @@ public class SalesOrderService {
 
     // ================= shipping =================
 
+    /** What can go on a shipment of this line, in the order in which it should leave. */
+    @Transactional(readOnly = true)
+    public List<LotChoice> shippableLots(UUID companyId, UUID orderId, UUID lineId) {
+        UUID tenant = ContextHolder.requireTenant().tenantId();
+        permissions.require(SalesPermissions.SHIPMENT_POST);
+        organization.requireCompany(companyId);
+        Header order = repo.find(tenant, companyId, orderId).orElseThrow(SalesOrderService::notFound);
+        Line line = repo.lines(tenant, orderId).stream().filter(l -> l.id().equals(lineId)).findFirst().orElseThrow(SalesOrderService::notFound);
+        return lots.shippable(companyId, order.warehouseId(), line.productId());
+    }
+
     @Transactional
     public Posted<ShipmentView> ship(UUID companyId, UUID orderId, ShipmentRequest r) {
         RequestContext ctx = ContextHolder.requireTenant();
@@ -341,7 +357,7 @@ public class SalesOrderService {
                 throw conflict("not_reserved");
             }
             UUID lineId = repo.insertShipmentLine(tenant, companyId, orderId, shipmentId, line.id(), quantity);
-            movements.add(new ReservedShipmentLine(lineId, line.id(), line.productId(), quantity));
+            movements.add(new ReservedShipmentLine(lineId, line.id(), line.productId(), quantity, requested.lots()));
         }
         stock.shipReserved(companyId, order.warehouseId(), new DocumentSource("SHIPMENT", shipmentId, number),
                 SalesOrderRepository.SOURCE, shippedAt, movements);
@@ -351,7 +367,8 @@ public class SalesOrderService {
         audit.record("shipment.posted", "shipment", shipmentId, companyId, AuditService.summary(null,
                 AuditService.details("number", number, "order", order.number(), "customer", order.customerCode(),
                         "lines", shipment.lines().stream()
-                                .map(l -> AuditService.details("sku", l.sku(), "quantity", l.quantity())).toList())));
+                                .map(l -> AuditService.details("sku", l.sku(), "quantity", l.quantity(), "lots",
+                                        l.lots().isEmpty() ? null : l.lots().stream().map(LotQuantity::code).toList())).toList())));
         return new Posted<>(shipment, false);
     }
 
@@ -404,6 +421,9 @@ public class SalesOrderService {
                 text(r.trackingNumber()), text(r.note())));
         for (ShipmentLineRequest l : r.lines()) {
             parts.add(List.of(l.orderLineId(), number(l.quantity())));
+            if (l.lots() != null && !l.lots().isEmpty()) {
+                parts.add(LotService.fingerprint(l.lots()));
+            }
         }
         return RequestFingerprint.of(parts);
     }
@@ -429,8 +449,8 @@ public class SalesOrderService {
 
     private static OrderLineView view(Line l, String currency, boolean open) {
         int d = l.decimalPlaces();
-        return new OrderLineView(l.id(), l.lineNo(), l.productId(), l.sku(), l.productName(), l.baseUomId(), l.uomCode(), d,
-                l.description(), Decimals.atLeast(l.quantity(), d), Decimals.money(l.unitPrice(), currency),
+        return new OrderLineView(l.id(), l.lineNo(), l.productId(), l.sku(), l.productName(), l.tracking(), l.baseUomId(),
+                l.uomCode(), d, l.description(), Decimals.atLeast(l.quantity(), d), Decimals.money(l.unitPrice(), currency),
                 Decimals.plain(l.taxPercent()), Decimals.money(l.netAmount(), currency),
                 Decimals.money(l.taxAmount(), currency), Decimals.atLeast(l.shipped(), d), Decimals.atLeast(l.reserved(), d),
                 Decimals.atLeast(open ? l.uncovered() : BigDecimal.ZERO, d), Decimals.atLeast(l.available(), d));
